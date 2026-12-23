@@ -1,0 +1,73 @@
+namespace realtime
+
+test "replay never visits payloads for a gap, a foreign stream or a current cursor" {
+    let h = History.new(7, 3, 32)?
+    for line in ["A", "B", "C", "D"] {
+        let _ = h.publish(line)?
+    }
+    let visits = 0u64
+    for cursor in [Cursor { stream: 7, revision: 0 }, Cursor { stream: 8, revision: 1 }] {
+        let result = h.replay(.Some(cursor)) { _, _ => visits += 1 }
+        assert result == Recovery.Snapshot
+    }
+    let current = Cursor { stream: 7, revision: 4 }
+    let result = h.replay(.Some(current)) { _, _ => visits += 1 }
+    assert result == Recovery.Live
+    assert visits == 0
+}
+
+test "limits and UTF-8 bytes are checked before changing the history" {
+    assert (try History.new(7, 0, 1)) is .Err(.InvalidLimits)
+    assert (try History.new(7, 1, 0)) is .Err(.InvalidLimits)
+    assert (try History.new(7, std.u64.MAX, 1)) is .Err(.InvalidLimits)
+    assert (try History.new(7, 2, std.u64.MAX)) is .Err(.InvalidLimits)
+    let h = History.new(7, 1, 2)?
+    let _ = h.publish("é")?
+    assert (try h.publish("é!")) is .Err(.PayloadTooLarge)
+    assert h.window() == Window { stream: 7, floor: 0, head: 1 }
+    let seen = Cursor { stream: 7, revision: 0 }
+    let lines: Vec<str> = []
+    let _ = h.replay(.Some(seen)) { _, line => lines.push(line.clone()) }
+    assert lines == ["é"]
+    assert h.publish("ok")?.revision == 2
+}
+
+test "the last revision replays once and cannot wrap" {
+    let h = History.new(7, 1, 10)?
+    h.head = std.u64.MAX - 1
+    let seen = Cursor { stream: 7, revision: h.head }
+    let last = h.publish("last")?
+    assert (try h.publish("wrap")) is .Err(.Exhausted)
+    let lines: Vec<str> = []
+    let _ = h.replay(.Some(seen)) { cursor, line =>
+        assert cursor == last
+        lines.push(line.clone())
+    }
+    assert lines == ["last"]
+    assert h.window().head == std.u64.MAX
+}
+
+test "retained suffix matches a list across repeated wraps and retries" (seed: u64) {
+    let capacity = 1 + seed % 9
+    let h = History.new(7, capacity, 64)?
+    let model: Vec<str> = []
+    for step in 0u64..40u64 {
+        let line = "long enough to own the payload: $seed/$step"
+        let cursor = h.publish(line)?
+        assert cursor == Cursor { stream: 7, revision: step + 1 }
+        model.push(move line)
+        if model.len() > capacity { let _ = model.remove(0)? }
+        let floor = step + 1 - model.len()
+        assert h.window() == Window { stream: 7, floor, head: step + 1 }
+        for skip in [0u64, (seed % 10 + step) % (model.len() + 1)] {
+            let seen = Cursor { stream: 7, revision: floor + skip }
+            let count = 0u64
+            let _ = h.replay(.Some(seen)) { actual, payload =>
+                assert actual == Cursor { stream: 7, revision: seen.revision + count + 1 }
+                assert payload == model[skip + count]
+                count += 1
+            }
+            assert count == model.len() - skip
+        }
+    }
+}

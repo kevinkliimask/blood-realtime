@@ -1,7 +1,18 @@
 namespace reconnect
 
-test "replay starts after the cursor and includes the current head" {
-    let window = realtime.Window { stream: 7, floor: 40, head: 47 }
-    let seen = realtime.Cursor { stream: 7, revision: 40 }
-    assert window.recover(.Some(seen)) == realtime.Recovery.Replay { first: 41, last: 47 }
+test "a viewer at A recovers B through D after A is evicted" {
+    let log = realtime.History.new(7, 3, 64)?
+    let a = log.publish("A")?
+    let _ = log.publish("B")?
+    let _ = log.publish("C")?
+    let d = log.publish("D")?
+
+    let lines: Vec<str> = []
+    let result = log.replay(.Some(a)) { cursor, line =>
+        assert cursor.revision == lines.len() + 2
+        lines.push(line.clone())
+    }
+    assert result == realtime.Recovery.Replay { first: 2, last: 4 }
+    assert lines == ["B", "C", "D"]
+    assert log.window().recover(.Some(d)) == realtime.Recovery.Live
 }

@@ -1,0 +1,56 @@
+/// Bounded, in-memory history for one stream generation.
+namespace realtime
+
+@derive(Copy, Eq, Show)
+pub enum Error {
+    InvalidLimits,
+    PayloadTooLarge,
+    Exhausted,
+}
+
+/// Each slot owns one encoded payload. Revisions are implicit in the ring.
+pub struct History {
+    priv stream: u64,
+    priv capacity: u64,
+    priv max_payload_bytes: u64,
+    priv head: u64,
+    priv entries: Vec<str>,
+}
+
+/// Allocate slots on demand. Both slot storage and the maximum retained
+/// payload size must fit their byte counters.
+pub fn History.new(stream: u64, capacity: u64, max_payload_bytes: u64) -> History fails { Error } {
+    if capacity == 0 || max_payload_bytes == 0 || capacity > std.u64.MAX / std.mem.size_of<str>()
+        || capacity > std.u64.MAX / max_payload_bytes {
+        fail .InvalidLimits
+    }
+    History { stream, capacity, max_payload_bytes, head: 0, entries: [] }
+}
+
+pub fn History.window(h: History) -> Window {
+    Window { stream: h.stream, floor: h.head - h.entries.len(), head: h.head }
+}
+
+/// Copy the payload only after validation. On exhaustion, start a new stream.
+pub fn History.publish(mut h: History, payload: str) -> Cursor fails { Error } {
+    if payload.len() > h.max_payload_bytes { fail .PayloadTooLarge }
+    if h.head == std.u64.MAX { fail .Exhausted }
+    if h.entries.len() < h.capacity {
+        h.entries.push(payload.clone())
+    } else {
+        h.entries[h.head % h.capacity] = payload.clone()
+    }
+    h.head += 1
+    Cursor { stream: h.stream, revision: h.head }
+}
+
+/// Visit borrowed payloads in revision order. Snapshot and Live visit nothing.
+pub fn History.replay(h: History, cursor: Option<Cursor>, visit: (Cursor, str) -> ()) -> Recovery {
+    let result = h.window().recover(cursor)
+    if result is .Replay { first, last } {
+        for offset in (first - 1)..last {
+            visit(Cursor { stream: h.stream, revision: offset + 1 }, h.entries[offset % h.capacity])
+        }
+    }
+    result
+}

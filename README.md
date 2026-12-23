@@ -6,7 +6,7 @@ An experimental library for resuming live event streams in [Blood](https://blood
 
 A build log disconnects at revision 40. When it reconnects, the build has reached 47. Can the server send just the missing lines, or does the viewer need fresh state?
 
-The first primitive answers that question. It runs in memory with no dependencies or host capabilities. The library is pre-release. It does not yet store events, manage subscriptions or serve HTTP.
+The library keeps a bounded history in memory with no dependencies or host capabilities. It is pre-release. It does not yet manage subscriptions or serve HTTP.
 
 ## Get started
 
@@ -26,14 +26,31 @@ This [example package](examples/reconnect/) imports the public API. Run it with 
 ```blood
 namespace reconnect
 
-test "replay starts after the cursor and includes the current head" {
-    let window = realtime.Window { stream: 7, floor: 40, head: 47 }
-    let seen = realtime.Cursor { stream: 7, revision: 40 }
-    assert window.recover(.Some(seen)) == realtime.Recovery.Replay { first: 41, last: 47 }
+test "a viewer at A recovers B through D after A is evicted" {
+    let log = realtime.History.new(7, 3, 64)?
+    let a = log.publish("A")?
+    let _ = log.publish("B")?
+    let _ = log.publish("C")?
+    let d = log.publish("D")?
+
+    let lines: Vec<str> = []
+    let result = log.replay(.Some(a)) { cursor, line =>
+        assert cursor.revision == lines.len() + 2
+        lines.push(line.clone())
+    }
+    assert result == realtime.Recovery.Replay { first: 2, last: 4 }
+    assert lines == ["B", "C", "D"]
+    assert log.window().recover(.Some(d)) == realtime.Recovery.Live
 }
 ```
 
+`History.new(stream, capacity, max_payload_bytes)` bounds both the entry count and the UTF-8 bytes per payload. Both limits must be positive. The ring grows on demand and owns a copy of each accepted payload. Oversized entries fail without eviction or revision changes. After the last `u64` revision, start a new generation.
+
+`replay` lends each payload to the callback for the duration of the visit. Clone it to keep it. Replaying does not consume history. The callback never runs for `Snapshot` or `Live`.
+
 A stream identifies one generation of one channel. Revision zero means no events yet. The server retains every revision **after** the floor, up to and including the head.
+
+For the build log above, a `Window` with floor 40 and head 47 gives these decisions.
 
 | Last position | Decision | What the application should do |
 | --- | --- | --- |
