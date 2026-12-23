@@ -11,6 +11,8 @@ Test what the subscriber can observe. Keep a test when it catches a plausible re
 | Exercise the HTTP consumer | `.tools/blood test examples/events/` |
 | Build the loopback HTTP server | `make example` |
 | Mix ordered edits with pointer positions | `.tools/blood test examples/events/presence_tests.blood` |
+| Check WebSocket upgrades, framing, timeouts and loopback I/O | `.tools/blood test ws/` |
+| Check shared wire IDs, replay authorization and budgets | `.tools/blood test src/follow_tests.blood` |
 | Check SSE framing, limits and recovery | `.tools/blood test sse/stream_tests.blood` |
 | Exercise delivery under pressure | `.tools/blood test src/delivery_tests.blood` |
 | Reproduce one seed | `.tools/blood test -k 'retained suffix' --seed 17` |
@@ -54,6 +56,12 @@ For a socket check, follow the server instructions with two subscribers. Stop on
 For a live host, follow the same ordered feed in two browser profiles. Compare the rendered line numbers and final state against an independent raw stream reader. Deny a third principal even with a valid copied ID. Cut a connection during publication and verify that the browser's automatic retry resumes the retained suffix. Reload and verify a fresh snapshot. Check for idle heartbeat comments, abort the requests and confirm that all reader counts and pending bytes return to zero.
 
 For a mixed stream, move a pointer several times between edits. Check the raw event block for an omitted `id` field. An empty `id:` would clear the browser's resume position. Reconnect after the signal, confirm that the next edit arrives in order and verify that an expired pointer disappears.
+
+## WebSocket recovery
+
+Run `make example` and start `.local/events`. Keep an SSE subscriber open while running the [WebSocket example](README.md#try-a-websocket). Compare the new line and ID on both connections. Disconnect, append two lines with HTTP, and send the earlier SSE ID in the first WebSocket message. Check the two missing revisions, then publish over the socket and reconnect over SSE from the preceding ID. Both directions must use the same generation. Repeat after nine missed lines and expect a snapshot.
+
+The [adapter tests](ws/socket_tests.blood) exercise partial frames, split UTF-8, masking, control messages, per-message and output bounds, stalled writes, heartbeat expiry and a real loopback socket. The [consumer tests](examples/events/events_tests.blood) switch transports using the last applied ID. For a browser app, check cursor movements in two contexts, force one connection to close without reloading the document, and compare the resumed view with the other client's state.
 
 ## Performance
 

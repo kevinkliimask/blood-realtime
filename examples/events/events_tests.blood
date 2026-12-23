@@ -1,14 +1,16 @@
 namespace events
 
 priv fn request(state: view std.sync.Mutex<Log>, user: u64, move req: http.TestReq)
-    -> http.TestRes needs { realtime.Access, std.sys.Clock } {
-    provide { Events(state, user) } {
+    -> http.TestRes needs { realtime.Access, std.sys.Clock, std.sys.Net } {
+    let incoming = std.sync.Channel.new<http.DetachedConn>(VIEWERS)
+    defer { for conn in move incoming.into_vec() { conn.close() } }
+    provide { Events(state, user, incoming) } {
         http.call_exchange(req.host("127.0.0.1:$PORT"))
     }
 }
 
 test "HTTP resumes after the browser event id and hands off to live updates" {
-    provide { Readers, std.sys.Clock.Fixed } {
+    provide { Readers, std.sys.Clock.Fixed, std.sys.Net.Live } {
         let state = std.sync.Mutex.new(new_log(7)?)
         for text in ["A", "B"] {
             assert request(state, 1, http.TestReq.post("/lines").body_text(text)).status == 204
@@ -32,7 +34,7 @@ test "HTTP resumes after the browser event id and hands off to live updates" {
 }
 
 test "a stale HTTP cursor gets the last eight accepted lines before live updates" {
-    provide { Readers, std.sys.Clock.Fixed } {
+    provide { Readers, std.sys.Clock.Fixed, std.sys.Net.Live } {
         let state = std.sync.Mutex.new(new_log(7)?)
         for i in 1u64..=9u64 {
             assert request(state, 1, http.TestReq.post("/lines").body_text("$i")).status == 204
@@ -53,5 +55,29 @@ test "a stale HTTP cursor gets the last eight accepted lines before live updates
         assert std.json.decode<str>(batch.frames[1].frame.data)? == "10"
         log.viewers[0].stream.close(mut log.hub)
         assert log.hub.subscriptions() == 0
+    }
+}
+
+test "the same last applied id resumes across SSE and WebSocket" {
+    provide { Readers, std.sys.Clock.Fixed } {
+        let log = new_log(7)?
+        let conn = http.ConnId { slot: 2, gen: 1 }
+        let (sse, initial) = realtime.sse.connect(mut log.hub, log.feed, 1, conn, "", log.lines)?
+        let .Some(snapshot) = initial else { fail NotFound {} }
+        sse.close(mut log.hub)
+        assert append_line(mut log, "A") == 204
+        let (reader, first) = subscribe(mut log, snapshot.frame.id)?
+        assert first.is_none()
+        let .Some(a) = log.hub.poll(1, reader)? else { fail NotFound {} }
+        assert a.value == "A" && a.cursor.id() == "7:1"
+        log.hub.close(reader)
+        assert append_line(mut log, "B") == 204
+        let next = http.ConnId { slot: 2, gen: 2 }
+        let (stream, reset) = realtime.sse.connect(mut log.hub, log.feed, 1, next, a.cursor.id(), log.lines)?
+        assert reset.is_none()
+        let .Some(b) = stream.next(mut log.hub)? else { fail NotFound {} }
+        assert b.frame.id == "7:2" && std.json.decode<str>(b.frame.data)? == "B"
+        stream.close(mut log.hub)
+        assert log.hub.subscriptions() == 0 && log.hub.pending_bytes() == 0
     }
 }

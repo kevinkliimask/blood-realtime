@@ -1,0 +1,120 @@
+namespace realtime.ws
+
+priv fn client(opcode: u8, fin: bool, bytes: [u8]) -> http.WsFrame {
+    let payload: Vec<u8> = []
+    payload.push_bytes(bytes)
+    http.WsFrame { opcode, fin, payload, masked: true }
+}
+
+test "text fragments allow interleaved ping and split UTF-8" {
+    let f = frames(std.bytes.Bytes.new(), 0)
+    assert accept(mut f, client(1, false, b"\xe2"), 0)?.is_none()
+    assert accept(mut f, client(9, true, "hi"), 1)?.is_none()
+    let .Frame { frame, .. } = http.ws_decode_frame(f.tx, 125) else { fail NotFound {} }
+    assert frame.opcode == 10 && !frame.masked && std.bytes.to_str(frame.payload)? == "hi"
+    assert accept(mut f, client(0, true, b"\x9c\x93"), 2)? == .Some("✓")
+}
+
+test "client messages require masking, text and valid continuation order" {
+    let f = frames(std.bytes.Bytes.new(), 0)
+    let raw = http.WsFrame { opcode: 1, fin: true, payload: [] }
+    assert (try accept(mut f, raw, 0)) is .Err(.InvalidPayload)
+    assert (try accept(mut f, client(0, true, ""), 0)) is .Err(.InvalidPayload)
+    assert (try accept(mut f, client(2, true, ""), 0)) is .Err(.InvalidPayload)
+    assert accept(mut f, client(1, false, ""), 0)?.is_none()
+    assert (try accept(mut f, client(1, true, ""), 0)) is .Err(.InvalidPayload)
+    assert (try accept(mut f, client(0, true, b"\xff"), 0)) is .Err(.InvalidPayload)
+}
+
+test "all fragments charge one message budget and overflow cannot extend the queue" {
+    let f = frames(std.bytes.Bytes.new(), 0)
+    assert accept(mut f, client(1, false, std.text.repeat("x", INBOUND)), 0)?.is_none()
+    assert (try accept(mut f, client(0, true, "y"), 0)) is .Err(.PayloadTooLarge)
+    assert (try enqueue(mut f, 1, std.text.repeat("x", QUEUE - 3))) is .Err(.PayloadTooLarge)
+    assert f.tx.is_empty()
+    enqueue(mut f, 1, std.text.repeat("x", QUEUE - 4))?
+    assert f.tx.len() == QUEUE
+    assert (try enqueue(mut f, 1, "")) is .Err(.PendingLimit)
+    assert f.tx.len() == QUEUE
+}
+
+test "a pong extends the deadline and a peer close is echoed once" {
+    let f = frames(std.bytes.Bytes.new(), 0)
+    heartbeat(mut f, 4_999)?
+    assert f.tx.is_empty()
+    heartbeat(mut f, 5_000)?
+    let .Frame { frame, .. } = http.ws_decode_frame(f.tx, 125) else { fail NotFound {} }
+    assert frame.opcode == 9 && frame.payload.is_empty()
+    assert accept(mut f, client(10, true, ""), 6_000)?.is_none()
+    heartbeat(mut f, 20_000)?
+    assert (try heartbeat(mut f, 26_000)) is .Err(.Closed)
+    f.tx.clear()
+    assert accept(mut f, client(8, true, b"\x03\xe8"), 6_001)?.is_none()
+    let .Frame { frame: echo, .. } = http.ws_decode_frame(f.tx, 125) else { fail NotFound {} }
+    assert echo.opcode == 8 && echo.payload == [3, 232] && f.closing
+    assert (try enqueue(mut f, 1, "late")) is .Err(.Closed)
+}
+
+test "a stalled writer detaches even if pongs keep arriving" {
+    let f = frames(std.bytes.Bytes.new(), 0)
+    enqueue(mut f, 1, "final")?
+    track_write(mut f, f.tx.len(), 0)
+    assert accept(mut f, client(10, true, ""), 9_000)?.is_none()
+    track_write(mut f, f.tx.len(), 9_000)
+    assert (try heartbeat(mut f, 10_000)) is .Err(.Closed)
+}
+
+test "partial writes keep the unsent suffix and restart the stall deadline" {
+    let f = frames(std.bytes.Bytes.new(), 0)
+    enqueue(mut f, 1, "final")?
+    let before = f.tx.len()
+    track_write(mut f, before, 0)
+    f.tx.consume(2)
+    track_write(mut f, before, 8_000)
+    assert f.tx.to_str()? == "final" && f.stalled_until == .Some(18_000)
+    f.tx.clear()
+    track_write(mut f, 5, 9_000)
+    assert f.stalled_until.is_none()
+}
+
+test "a pipelined cursor and a later text message use the same loopback socket" {
+    provide { std.sys.Host } {
+        let listener = http.listen(0)?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let client = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+        defer std.sys.Net.close_quiet(move client)
+        let fd = std.sys.Net.accept(listener)?
+        let key: [u8; 4] = [1, 2, 3, 4]
+        let rx = http.ws_encode_frame(true, 1, "7:1", .Some(key))
+        let server = Socket { fd, state: frames(move rx, 0) }
+        defer server.close()
+        std.sys.Net.set_nonblocking(server.fd, true)?
+        assert server.receive(0)? == .Some("7:1")
+        assert server.receive(0)?.is_none()
+        let input = http.ws_encode_frame(true, 1, "next", .Some(key))
+        std.sys.Net.send(client, input)?
+        std.sys.Net.shutdown_write(client)?
+        let until = std.sys.Clock.now() + 2_000_000_000
+        loop {
+            assert std.sys.Clock.now() < until
+            if server.receive(1)? is .Some(message) {
+                assert message == "next"
+                break
+            }
+        }
+        let next: Vec<str> = ["B", "C"]
+        server.queue(next)?
+        while server.pending_bytes() > 0 {
+            assert std.sys.Clock.now() < until
+            server.flush(2)?
+        }
+        std.sys.Net.shutdown_write(server.fd)?
+        let out = std.bytes.Bytes.new()
+        while std.sys.Net.recv_upto(client, mut out, 128)? > 0 {}
+        let .Frame { frame, consumed } = http.ws_decode_frame(out, 128) else { fail NotFound {} }
+        assert !frame.masked && frame.fin && frame.opcode == 1 && consumed == out.len()
+        assert std.bytes.to_str(frame.payload)? == "[\"B\",\"C\"]"
+        assert (try server.receive(3)) is .Err(.Closed)
+    }
+}

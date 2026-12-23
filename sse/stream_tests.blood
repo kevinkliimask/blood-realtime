@@ -84,9 +84,7 @@ test "the longest cursor stays exact on the wire and the frame fits the socket b
         let hub = realtime.Hub.new(realtime.Limits { capacity: 1, max_payload_bytes: 65_536 })?
         let feed = hub.open<str>(10, std.u64.MAX, .Ordered)?
         let conn = http.ConnId { slot: 2, gen: 1 }
-        let max_id = "18446744073709551615:18446744073709551615"
-        let .Some(cursor) = parse_id(max_id) else { fail NotFound {} }
-        assert cursor.stream == std.u64.MAX && cursor.revision == std.u64.MAX
+        let max_id = realtime.Cursor { stream: std.u64.MAX, revision: std.u64.MAX }.id()
         let text = std.text.repeat("A", 65_454)
         let (live, first) = connect(mut hub, feed, 1, conn, "", text)?
         let .Some(d) = first else { fail NotFound {} }

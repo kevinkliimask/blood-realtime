@@ -1,0 +1,34 @@
+namespace realtime
+
+/// A lossless wire position. Keep it as text even in clients with smaller integers.
+pub fn Cursor.id(cursor: Cursor) -> str {
+    "${cursor.stream}:${cursor.revision}"
+}
+
+// Only accept IDs we could have issued. Keep both u64s as decimal text on the wire.
+priv fn parse_id(last: str) -> Option<Cursor> {
+    if last.len() < 3 || last.len() > 41 { return .None }
+    let parts = last.split(":")
+    if parts.len() != 2 { return .None }
+    let stream = std.num.parse_u64(parts[0]) ?? return .None
+    let revision = std.num.parse_u64(parts[1]) ?? return .None
+    let cursor = Cursor { stream, revision }
+    if cursor.id() != last { return .None }
+    .Some(cursor)
+}
+
+/// Under the owner of the matching application state, register one reader.
+/// A returned cursor marks a required initial snapshot. Send it before polling.
+/// Only an unavailable suffix falls back to a snapshot. Access and budget errors propagate.
+pub fn Hub.follow<T>(mut hub: Hub, principal: u64, feed: Feed<T>, last: str)
+    -> (Subscription<T>, Option<Cursor>) needs { Access, std.sys.Clock } fails { Error } {
+    if parse_id(last) is .Some(seen) {
+        match (try hub.resume(principal, feed, seen)) {
+            .Ok(sub) => return (sub, .None),
+            .Err(.SnapshotRequired) => (),
+            .Err(err) => fail err,
+        }
+    }
+    let cursor = hub.snapshot_cursor(principal, feed)?
+    (hub.join(principal, feed)?, .Some(cursor))
+}

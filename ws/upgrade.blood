@@ -1,0 +1,31 @@
+/// Cleartext WebSocket upgrades for the HTTP socket reactor.
+namespace realtime.ws
+
+// The parser owns the HTTP framing. Sec-WebSocket-Key and Version must occur once.
+priv fn single(req: http.Request, name: str) -> str {
+    let span = http.header(req.rx, req.head, name) ?? return ""
+    let start = span.off.to_u64()
+    let end = start + span.len.to_u64()
+    let limit = req.head.headers.off.to_u64() + req.head.headers.len.to_u64()
+    if end > limit { return "" }
+    let rest = std.bytes.Span { off: end.to_u32(), len: (limit - end).to_u32() }
+    if (try http.header_in(req.rx, rest, name)) is .Ok(_) { return "" }
+    std.bytes.to_str(req.rx.view_range(start, end)) ?? ""
+}
+
+/// Call after checking the host, origin and application credentials.
+/// Take ownership in Exchange.on_upgrade, after the 101 response has flushed.
+pub fn upgrade(req: http.Request) -> http.Outcome {
+    let protocol = req.head.upgrade_protocol(req.rx).unwrap_or("")
+    if req.method() != http.Method.Get || !protocol.eq_ignore_ascii_case("websocket")
+        || req.head.chunked || req.head.content_length != 0 || single(req, "Sec-WebSocket-Version") != "13" {
+        return .Reply(http.Response.status(400))
+    }
+    let accept = http.websocket_accept_key(single(req, "Sec-WebSocket-Key"))
+    if accept.is_empty() { return .Reply(http.Response.status(400)) }
+    let head = http.ResponseHead.new(101)
+    head.headers.set("Connection", "Upgrade") ?? return .Abort
+    head.headers.set("Upgrade", "websocket") ?? return .Abort
+    head.headers.set("Sec-WebSocket-Accept", accept) ?? return .Abort
+    .Upgrade { head }
+}

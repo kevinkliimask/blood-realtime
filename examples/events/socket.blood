@@ -1,0 +1,79 @@
+/// The first client message is {"last":"stream:revision"} or {"last":""}.
+/// Later messages are JSON strings to append to the same log as POST /lines.
+namespace events
+
+@derive(std.Json)
+priv struct Resume { priv last: str }
+
+@derive(std.Json)
+priv struct Snapshot { priv event: str = "snapshot", priv id: str, priv data: Vec<str> }
+
+@derive(std.Json)
+priv struct Update { priv event: str = "update", priv id: str, priv data: str }
+
+priv linear struct Peer {
+    priv socket: realtime.ws.Socket,
+    priv join_by: u64,
+    priv reader: Option<realtime.Subscription<str>> = .None,
+}
+
+priv fn subscribe(mut log: Log, last: str) -> (realtime.Subscription<str>, Option<Snapshot>)
+    needs { realtime.Access, std.sys.Clock } fails { realtime.Error } {
+    let (reader, initial) = log.hub.follow(1, log.feed, last)?
+    let .Some(cursor) = initial else { return (reader, .None) }
+    (reader, .Some(Snapshot { id: cursor.id(), data: log.lines.clone() }))
+}
+
+priv fn close_peer(move peer: Peer, state: std.sync.Mutex<Log>) needs { std.sys.Net } {
+    let Peer { socket, reader, .. } = move peer
+    socket.close()
+    if reader is .Some(sub) {
+        std.sync.Mutex.with<Log, ()>(state, |mut log: Log| { log.hub.close(sub) })
+    }
+}
+
+priv fn advance(mut peer: Peer, state: std.sync.Mutex<Log>, now: u64)
+    needs { realtime.Access, std.sys.Clock, std.sys.Net } fails { realtime.Error } {
+    if peer.reader.is_none() && now >= peer.join_by { fail .Closed }
+    if peer.socket.receive(now)? is .Some(text) {
+        if peer.reader.is_none() {
+            let request = std.json.decode<Resume>(text) ?? fail .InvalidPayload
+            let (sub, first) = std.sync.Mutex.with_try<Log, (realtime.Subscription<str>, Option<Snapshot>)>(state,
+                |mut log: Log| -> (realtime.Subscription<str>, Option<Snapshot>) {
+                    subscribe(mut log, request.last)?
+                })
+            peer.reader = .Some(sub)
+            if first is .Some(snapshot) { peer.socket.queue(snapshot)? }
+        } else {
+            let line = std.json.decode<str>(text) ?? fail .InvalidPayload
+            if append(state, line) != 204 { fail .Closed }
+        }
+    }
+    if peer.reader is .Some(sub) && peer.socket.pending_bytes() == 0 {
+        // At most eight 1 KiB lines plus framing per tick. No I/O under the lock.
+        for _ in 0u64..WINDOW {
+            let next = std.sync.Mutex.with_try<Log, Option<realtime.Event<str>>>(state,
+                |mut log: Log| -> Option<realtime.Event<str>> { log.hub.poll(1, sub)? })
+            let .Some(entry) = next else { break }
+            peer.socket.queue(Update { id: entry.cursor.id(), data: entry.value })?
+        }
+    }
+    peer.socket.flush(now)?
+}
+
+priv fn drive_peers(mut peers: Vec<Peer>, incoming: std.sync.Channel<http.DetachedConn>,
+    state: std.sync.Mutex<Log>, now: u64) needs { std.sys.Net, realtime.Access, std.sys.Clock } {
+    let pending = Vec.new_linear<http.DetachedConn>()
+    let _ = incoming.drain(mut pending)
+    for conn in move pending {
+        if peers.len() >= VIEWERS { conn.close() }
+        else { peers.push(Peer { socket: realtime.ws.Socket.open(move conn, now), join_by: now + 5_000 }) }
+    }
+    let i = peers.len()
+    while i > 0 {
+        i -= 1
+        if (try advance(mut peers[i], state, now)) is .Err(_) {
+            if peers.try_remove(i) is .Some(peer) { close_peer(move peer, state) }
+        }
+    }
+}

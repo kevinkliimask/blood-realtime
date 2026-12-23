@@ -2,6 +2,7 @@
 namespace events
 
 priv const PORT: u16 = 8787
+priv const VIEWERS: u64 = 8
 priv const WINDOW: u64 = 8
 
 priv layer Readers: realtime.Access {
@@ -26,18 +27,19 @@ priv struct Log {
 
 priv fn new_log(generation: u64) -> Log fails { realtime.Error } {
     let hub = realtime.Hub.new(realtime.Limits {
-        capacity: WINDOW, max_payload_bytes: 1024, max_topics: 1, max_subscriptions: 8,
+        capacity: WINDOW, max_payload_bytes: 1024, max_topics: 1, max_subscriptions: VIEWERS,
     })?
     let feed = hub.open<str>(10, generation, .Ordered)?
     Log { hub, feed }
 }
 
 // The snapshot is the last eight lines even when replay has expired.
-priv fn Log.append(mut log: Log, move line: str) -> u16 needs { realtime.Access, std.sys.Clock } {
+priv fn append_line(mut log: Log, line: str) -> u16 needs { realtime.Access, std.sys.Clock } {
+    if line.is_empty() { return 400 }
     match (try log.hub.publish(9, log.feed, line)) {
         .Ok(_) => {
             if log.lines.len() == WINDOW { let _ = log.lines.try_remove(0) }
-            log.lines.push(move line)
+            log.lines.push(line.clone())
             204
         },
         .Err(.PayloadTooLarge) => 413,
@@ -46,11 +48,16 @@ priv fn Log.append(mut log: Log, move line: str) -> u16 needs { realtime.Access,
     }
 }
 
-priv layer Events(state: std.sync.Mutex<Log>, principal: u64): http.Exchange
+priv fn append(state: view std.sync.Mutex<Log>, text: str) -> u16 needs { realtime.Access, std.sys.Clock } {
+    std.sync.Mutex.with<Log, u16>(state, |mut log: Log| -> u16 { append_line(mut log, text) })
+}
+
+priv layer Events(state: std.sync.Mutex<Log>, principal: u64, incoming: std.sync.Channel<http.DetachedConn>): http.Exchange
     needs { realtime.Access, std.sys.Clock } {
     fn routes(mut router: http.RouterBuilder) fails { http.RouteConflict } {
         router.add_stream(.Get, "/events", 1)?
         router.add(.Post, "/lines", 2)?
+        router.add_stream(.Get, "/live", 3)?
     }
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
@@ -60,13 +67,13 @@ priv layer Events(state: std.sync.Mutex<Log>, principal: u64): http.Exchange
         if req.header("Origin") is .Some(origin) && origin != "http://$host" {
             return .Reply(http.Response.status(403))
         }
+        if req.route_id == 3 {
+            if principal != 1 { return .Reply(http.Response.status(403)) }
+            return realtime.ws.upgrade(req)
+        }
         if req.route_id == 2 {
             let text = std.text.from_utf8_slice(req.body_bytes()) ?? return .Reply(http.Response.status(400))
-            if text.is_empty() { return .Reply(http.Response.status(400)) }
-            let status = std.sync.Mutex.with<Log, u16>(state, |mut log: Log| -> u16 {
-                log.append(text.clone())
-            })
-            return .Reply(http.Response.status(status))
+            return .Reply(http.Response.status(append(state, text)))
         }
         let last = req.header("Last-Event-ID").unwrap_or("")
         let status = std.sync.Mutex.with<Log, u16>(state, |mut log: Log| -> u16 {
@@ -84,6 +91,16 @@ priv layer Events(state: std.sync.Mutex<Log>, principal: u64): http.Exchange
         realtime.sse.outcome()
     }
 
+    fn on_upgrade(_meta: http.RequestMeta, _flight: http.FlightId, move conn: http.DetachedConn)
+        -> Option<http.DetachedConn> {
+        match incoming.try_send(move conn) {
+            .Ok(()) => .None,
+            .Err(e) => match move e {
+                .Full { item } | .Closed { item } => .Some(move item),
+            },
+        }
+    }
+
     fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
         // Ordinary POST replies also get a close callback.
         if meta.route_id != 1 { return }
@@ -98,8 +115,10 @@ priv layer Events(state: std.sync.Mutex<Log>, principal: u64): http.Exchange
 priv fn run(state: view std.sync.Mutex<Log>)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, realtime.Access }
     fails { std.sys.IoError, http.RouteConflict } {
-    provide { http.SseHub.None, http.WorkerLane.None, http.PipeLane.None, Events(state, 1) } {
-        serve(state)?
+    let incoming = std.sync.Channel.new<http.DetachedConn>(VIEWERS)
+    defer { for conn in move incoming.into_vec() { conn.close() } }
+    provide { http.SseHub.None, http.WorkerLane.None, http.PipeLane.None, Events(state, 1, incoming) } {
+        serve(state, incoming)?
     }
 }
 

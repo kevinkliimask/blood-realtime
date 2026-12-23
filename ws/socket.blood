@@ -1,0 +1,161 @@
+/// Nonblocking text sockets. Each application owns its peers and their subscriptions.
+namespace realtime.ws
+
+priv const INBOUND: u64 = 16_384
+priv const QUEUE: u64 = 65_536
+
+priv struct Frames {
+    priv rx: std.bytes.Bytes,
+    priv tx: std.bytes.Bytes = std.bytes.Bytes.new(),
+    priv fragments: std.bytes.Bytes = std.bytes.Bytes.new(),
+    priv partial: bool = false,
+    priv closing: bool = false,
+    priv ping_at: u64,
+    priv expires: u64,
+    priv stalled_until: Option<u64> = .None,
+}
+
+priv fn frames(move rx: std.bytes.Bytes, now: u64) -> Frames {
+    Frames { rx, ping_at: now + 5_000, expires: now + 20_000 }
+}
+
+priv fn enqueue(mut f: Frames, opcode: u8, data: [u8]) fails { realtime.Error } {
+    if f.closing { fail .Closed }
+    if data.len() > QUEUE - 4 { fail .PayloadTooLarge }
+    let overhead = if data.len() < 126 { 2u64 } else { 4u64 }
+    if f.tx.len() + overhead + data.len() > QUEUE { fail .PendingLimit }
+    http.ws_encode_frame_into(mut f.tx, true, opcode, data, .None)
+}
+
+priv fn heartbeat(mut f: Frames, now: u64) fails { realtime.Error } {
+    if now >= f.expires { fail .Closed }
+    if f.stalled_until is .Some(deadline) && now >= deadline { fail .Closed }
+    if now >= f.ping_at {
+        enqueue(mut f, http.WS_OPCODE_PING, "")?
+        f.ping_at = now + 5_000
+    }
+}
+
+// One frame per step, including across split UTF-8 code points and interleaved controls.
+priv fn accept(mut f: Frames, frame: http.WsFrame, now: u64) -> Option<str> fails { realtime.Error } {
+    if !frame.masked { fail .InvalidPayload }
+    let op = frame.opcode
+    if op == http.WS_OPCODE_CLOSE {
+        enqueue(mut f, op, frame.payload)?
+        f.closing = true
+        return .None
+    }
+    if op == http.WS_OPCODE_PING {
+        enqueue(mut f, http.WS_OPCODE_PONG, frame.payload)?
+        return .None
+    }
+    if op == http.WS_OPCODE_PONG {
+        if frame.payload.is_empty() { f.expires = now + 20_000 }
+        return .None
+    }
+    let expected = if f.partial { http.WS_OPCODE_CONTINUATION } else { http.WS_OPCODE_TEXT }
+    if op != expected { fail .InvalidPayload }
+    if f.fragments.len() + frame.payload.len() > INBOUND { fail .PayloadTooLarge }
+    if !f.partial && frame.fin {
+        return .Some(std.bytes.to_str(frame.payload) ?? fail .InvalidPayload)
+    }
+    f.fragments.push_bytes(frame.payload)
+    f.partial = !frame.fin
+    if f.partial { return .None }
+    let text = f.fragments.to_str() ?? fail .InvalidPayload
+    f.fragments.clear()
+    .Some(text)
+}
+
+/// A detached, nonblocking socket from a cleartext HTTP reactor.
+/// On any failure, remove the peer, release its subscriptions and close the socket.
+pub linear struct Socket {
+    priv fd: std.os.Fd,
+    priv state: Frames,
+}
+
+/// Preserve any input that arrived with the upgrade. Pass monotonic milliseconds.
+pub fn Socket.open(move conn: http.DetachedConn, now_ms: u64) -> Socket {
+    let (fd, rx) = http.DetachedConn.into_fd(move conn)
+    Socket { fd, state: frames(move rx, now_ms) }
+}
+
+/// Queue one JSON text message without doing I/O. Bound input before encoding.
+pub fn Socket.queue<T: std.Json>(mut s: Socket, value: T) fails { realtime.Error } {
+    enqueue(mut s.state, http.WS_OPCODE_TEXT, std.json.encode(value))?
+}
+
+/// Bytes still awaiting a socket write, including control frames.
+pub fn Socket.pending_bytes(s: Socket) -> u64 { s.state.tx.len() }
+
+priv fn retry(err: std.sys.IoError) -> bool { err.kind is .WouldBlock || err.is_interrupted() }
+
+priv fn read(fd: std.os.Fd, mut f: Frames) -> bool needs { std.sys.Net } fails { realtime.Error } {
+    // At most one maximum-size masked frame, including its extended header.
+    let room = INBOUND + 8
+    if f.rx.len() >= room { fail .PayloadTooLarge }
+    match (try std.sys.Net.recv_upto(fd, mut f.rx, room - f.rx.len())) {
+        .Ok(0) => fail .Closed,
+        .Ok(_) => true,
+        .Err(err) if retry(err) => false,
+        .Err(_) => fail .Closed,
+    }
+}
+
+/// Read at most one socket chunk and process up to eight frames. None means try
+/// again on the next tick. A returned message is UTF-8 text, still untrusted.
+pub fn Socket.receive(mut s: Socket, now_ms: u64) -> Option<str>
+    needs { std.sys.Net } fails { realtime.Error } {
+    if now_ms >= s.state.expires { fail .Closed }
+    let fetched = false
+    for _ in 0u64..8u64 {
+        match http.ws_decode_frame(s.state.rx, INBOUND) {
+            .Incomplete => {
+                if fetched || !read(s.fd, mut s.state)? { return .None }
+                fetched = true
+            },
+            .Malformed => fail .InvalidPayload,
+            .TooLarge { .. } => fail .PayloadTooLarge,
+            .Frame { frame, consumed } => {
+                s.state.rx.consume(consumed)
+                let message = accept(mut s.state, frame, now_ms)?
+                if s.state.closing {
+                    write(s.fd, mut s.state.tx)?
+                    fail .Closed
+                }
+                if message.is_some() { return message }
+            },
+        }
+    }
+    .None
+}
+
+priv fn write(fd: std.os.Fd, mut tx: std.bytes.Bytes) needs { std.sys.Net } fails { realtime.Error } {
+    if tx.is_empty() { return }
+    match (try std.sys.Net.send_vectored2(fd, tx, "")) {
+        .Ok(0) => fail .Closed,
+        .Ok(n) => tx.consume(n),
+        .Err(err) if retry(err) => (),
+        .Err(_) => fail .Closed,
+    }
+}
+
+priv fn track_write(mut f: Frames, before: u64, now: u64) {
+    if f.tx.is_empty() { f.stalled_until = .None }
+    else if f.tx.len() < before || f.stalled_until.is_none() { f.stalled_until = .Some(now + 10_000) }
+}
+
+/// Drive heartbeat and one nonblocking write each tick, including idle ticks.
+/// Unsent bytes stay queued. Successful writes do not acknowledge application.
+pub fn Socket.flush(mut s: Socket, now_ms: u64) needs { std.sys.Net } fails { realtime.Error } {
+    heartbeat(mut s.state, now_ms)?
+    let before = s.state.tx.len()
+    write(s.fd, mut s.state.tx)?
+    track_write(mut s.state, before, now_ms)
+}
+
+/// Consume the socket and discard all remaining input and output.
+pub fn Socket.close(move s: Socket) needs { std.sys.Net } {
+    let Socket { fd, state: _ } = move s
+    std.sys.Net.close_quiet(move fd)
+}

@@ -13,22 +13,6 @@ pub fn outcome() -> http.Outcome {
     }
 }
 
-priv fn event_id(cursor: realtime.Cursor) -> str {
-    "${cursor.stream}:${cursor.revision}"
-}
-
-// Only accept IDs we could have issued. Keep both u64s as decimal text on the wire.
-priv fn parse_id(last: str) -> Option<realtime.Cursor> {
-    if last.len() < 3 || last.len() > 41 { return .None }
-    let parts = last.split(":")
-    if parts.len() != 2 { return .None }
-    let stream = std.num.parse_u64(parts[0]) ?? return .None
-    let revision = std.num.parse_u64(parts[1]) ?? return .None
-    let cursor = realtime.Cursor { stream, revision }
-    if event_id(cursor) != last { return .None }
-    .Some(cursor)
-}
-
 /// One subscription per HTTP connection generation. Close it in Exchange.on_close.
 @derive(Copy)
 pub struct Stream<T> {
@@ -42,22 +26,16 @@ pub struct Stream<T> {
 pub fn connect<T: std.Json, S: std.Json>(mut hub: realtime.Hub, feed: realtime.Feed<T>,
     principal: u64, conn: http.ConnId, last: str, snapshot: S)
     -> (Stream<T>, Option<http.SseDelivery>) needs { realtime.Access, std.sys.Clock } fails { realtime.Error } {
-    if parse_id(last) is .Some(seen) {
-        match (try hub.resume(principal, feed, seen)) {
-            .Ok(sub) => return (Stream<T> { conn, principal, sub }, .None),
-            .Err(.SnapshotRequired) => (),
-            .Err(err) => fail err,
-        }
-    }
-    let cursor = hub.snapshot_cursor(principal, feed)?
-    let sub = hub.join(principal, feed)?
+    let (sub, initial) = hub.follow(principal, feed, last)?
+    let stream = Stream<T> { conn, principal, sub }
+    let .Some(cursor) = initial else { return (stream, .None) }
     let data = std.json.encode(snapshot)
     if data.len() > MAX_DATA_BYTES {
         hub.close(sub)
         fail .PayloadTooLarge
     }
-    let frame = http.SseFrame { event: "snapshot", id: event_id(cursor), data }
-    (Stream<T> { conn, principal, sub }, .Some(http.SseDelivery { conn, frame }))
+    let frame = http.SseFrame { event: "snapshot", id: cursor.id(), data }
+    (stream, .Some(http.SseDelivery { conn, frame }))
 }
 
 /// Dequeue one event. On failure close the connection so the browser can recover.
@@ -69,7 +47,7 @@ pub fn Stream.next<T: std.Json>(s: Stream<T>, mut hub: realtime.Hub) -> Option<h
         s.close(mut hub)
         fail .PayloadTooLarge
     }
-    let frame = http.SseFrame { event: "update", id: event_id(event.cursor), data }
+    let frame = http.SseFrame { event: "update", id: event.cursor.id(), data }
     .Some(http.SseDelivery { conn: s.conn, frame })
 }
 

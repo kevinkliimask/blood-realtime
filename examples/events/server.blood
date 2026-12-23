@@ -23,7 +23,7 @@ priv fn drain(mut log: Log) -> Batch needs { realtime.Access, std.sys.Clock } {
     batch
 }
 
-priv fn serve(state: std.sync.Mutex<Log>)
+priv fn serve(state: std.sync.Mutex<Log>, incoming: std.sync.Channel<http.DetachedConn>)
     needs { http.Exchange, http.SseHub, http.WorkerLane, http.PipeLane, std.sys.Net, std.sys.Poll, std.sys.Clock, realtime.Access }
     fails { std.sys.IoError, http.RouteConflict } {
     let router = http.compile_exchange()?
@@ -38,10 +38,13 @@ priv fn serve(state: std.sync.Mutex<Log>)
     defer reactor.close_sockets(sockets)
     defer reactor.release_pipe_lane()
     let dates = http.DateCache.new()
+    let peers = Vec.new_linear<Peer>()
+    defer { for peer in move peers { close_peer(move peer, state) } }
     while !reactor.is_drained() {
         reactor.wait_capped(std.sys.Clock.now() / 1_000_000, 50)?
         let now = dates.now()
         reactor.dispatch_exchange_sockets(sockets, router, session, now)?
+        drive_peers(mut peers, incoming, state, now.ms)
         let batch = std.sync.Mutex.with<Log, Batch>(state, |mut log: Log| -> Batch { drain(mut log) })
         for id in batch.closed { let _ = reactor.close_stream_sockets(sockets, id) }
         for frame in batch.frames {

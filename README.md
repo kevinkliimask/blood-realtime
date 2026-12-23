@@ -6,7 +6,7 @@ An experimental library for resuming live event streams in [Blood](https://blood
 
 A build log disconnects at revision 40. When it reconnects, the build has reached 47. Can the server send just the missing lines, or does the viewer need fresh state?
 
-The [core package](src/package.blood) keeps bounded history and delivers typed events in memory. It has no external dependencies or host capabilities. The optional [SSE adapter](sse/) connects a hub to an application's Blood HTTP reactor. The application supplies the clock, authentication, access policy and snapshots.
+The [core package](src/package.blood) keeps bounded history and delivers typed events in memory. It has no external dependencies or host capabilities. The optional [SSE](sse/) and [WebSocket](ws/) adapters share a resume cursor and work with a Blood HTTP reactor. The application supplies the clock, authentication, access policy and snapshots.
 
 ## Get started
 
@@ -50,6 +50,25 @@ curl -N -H 'Last-Event-ID: <id>' http://127.0.0.1:8787/events
 You should receive just the missed line, then any new ones. The server retains eight updates for up to 60 seconds. If the missing suffix has expired, the server sends a snapshot of the last eight accepted lines. Restarting clears the log and starts a fresh generation.
 
 This example binds to IPv4 loopback and trusts local callers. It accepts up to eight viewers and 1,024 bytes per JSON-encoded line. Replace the fixed reader and writer identities with authenticated principals before adapting it for a shared service. See the [reactor loop](examples/events/server.blood) for socket writes and cleanup.
+
+### Try a WebSocket
+
+The same log accepts WebSockets at `ws://127.0.0.1:8787/live`. With the server running, use Node 22 or newer in a terminal.
+
+```sh
+node --input-type=module <<'JS'
+const socket = new WebSocket('ws://127.0.0.1:8787/live')
+socket.onopen = () => socket.send(JSON.stringify({ last: '' }))
+socket.onmessage = ({ data }) => {
+  const message = JSON.parse(data)
+  console.log(message)
+  if (message.event === 'snapshot') socket.send(JSON.stringify('Hello from WebSocket'))
+  if (message.event === 'update') socket.close()
+}
+JS
+```
+
+The first message must supply `last` within five seconds. Empty text requests a snapshot. To resume, send the last applied ID from either transport. A current cursor produces no initial message. Later client messages append nonempty JSON strings. A viewer on `/events` sees the same updates. The example closes the connection on malformed messages, refused writes or subscription failure. Check the log before retrying an unconfirmed append.
 
 ## Resume a stream
 
@@ -149,6 +168,17 @@ The [shared canvas example](examples/events/presence_tests.blood) uses one HTTP 
 After an authorized poll, pass the replaceable value to `realtime.sse.signal(conn, "pointer", value)` and send the returned delivery on that connection. A signal omits the SSE `id` field. A disconnect immediately after a pointer update still resumes from the last ordered edit. Rebuild presence from current state on each join, expire inactive participants in the application and close both subscriptions on disconnect.
 
 Signal names accept 1–48 ASCII letters, digits, hyphens or underscores. The adapter reserves `snapshot`, `update`, `open` and `error`. Invalid names fail with `InvalidPayload`. Signals follow the same JSON size limit as ordered events.
+
+## Serve WebSocket clients
+
+The [log example](examples/events/socket.blood) uses one nonblocking socket per viewer. The application defines the message format, authenticates the connection and authorizes each command. The sample trusts local callers. Use cleartext loopback only for this example. Blood 0.0.19 rejects upgrades in its TLS exchange loop.
+
+1. Validate the host, origin and credentials. Return `realtime.ws.upgrade(req)` on a streaming GET route. In `Exchange.on_upgrade`, hand the detached connection to its owner through a bounded channel. Return it to the dispatcher if the handoff fails. [The example exchange](examples/events/main.blood) shows both paths.
+2. Call `realtime.ws.Socket.open(move conn, now_ms)` on a detached connection from the cleartext socket reactor. Use monotonic milliseconds. On each tick, call `socket.receive(now_ms)` a bounded number of times. Validate the returned text before acting on it. `None` means try again on a later tick.
+3. For an ordered feed, call `hub.follow(principal, feed, last)` under the same owner as the document. The result holds a reader and an optional cursor. When present, capture the matching snapshot and send it first. Otherwise start polling immediately. Malformed or unavailable positions request a snapshot. Authorization and budget errors propagate. Keep `cursor.id()` as text and advance the client's position only after applying a snapshot or ordered update.
+4. Queue typed JSON values with `socket.queue(value)` and call `socket.flush(now_ms)` outside the state lock, even on idle ticks. Use `pending_bytes()` to bound the next batch. A successful flush can leave unsent bytes. On any failure, close the reader and consume the socket with `socket.close()`. Detached peers have no HTTP close callback.
+
+Incoming masked text messages are limited to 16 KiB across all fragments. A socket may retain an incomplete frame and a partial message at once. The 64 KiB outbound queue includes frame headers and control frames. A single JSON value can occupy at most 65,532 bytes. Bound values before encoding. The adapter sends a ping every five seconds and closes on 20 seconds without a matching pong or 10 seconds without write progress. It does not negotiate extensions or accept binary messages.
 
 ## Development
 

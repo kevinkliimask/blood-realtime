@@ -4,6 +4,7 @@ Package {
     deps: [
         Dep { name: "realtime" }
         Dep { name: "realtime.sse", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "realtime.ws", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
 }

@@ -1,0 +1,35 @@
+namespace realtime
+
+test "the longest cursor round trips without losing precision" {
+    let max_id = "18446744073709551615:18446744073709551615"
+    let .Some(cursor) = parse_id(max_id) else { fail NotFound {} }
+    assert cursor.stream == std.u64.MAX && cursor.revision == std.u64.MAX
+    assert cursor.id() == max_id
+}
+
+priv layer FollowAccess: Access {
+    fn allows(principal: u64, channel: u64, action: Action) -> bool {
+        if channel != 1 { return false }
+        if principal == 2 { return action != Action.Replay }
+        if principal == 3 { return action != Action.Snapshot }
+        principal == 1
+    }
+}
+
+test "follow never turns a replay denial or a pending limit into a snapshot" {
+    provide { FollowAccess, std.sys.Clock.Fixed } {
+        let hub = Hub.new(Limits { capacity: 2, max_payload_bytes: 32, max_viewer_bytes: 3 })?
+        let feed = hub.open<str>(1, 7, .Ordered)?
+        let _ = hub.publish(1, feed, "A")?
+        let _ = hub.publish(1, feed, "B")?
+        assert (try hub.follow(2, feed, "7:1")) is .Err(.Denied)
+        assert (try hub.follow(3, feed, "8:1")) is .Err(.Denied)
+        assert (try hub.follow(1, feed, "7:0")) is .Err(.PendingLimit)
+        assert hub.subscriptions() == 0 && hub.pending_bytes() == 0
+        let (reader, initial) = hub.follow(3, feed, "7:1")?
+        assert initial.is_none()
+        let .Some(event) = hub.poll(3, reader)? else { fail NotFound {} }
+        assert event.value == "B" && event.cursor.id() == "7:2"
+        hub.close(reader)
+    }
+}
