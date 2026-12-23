@@ -100,3 +100,20 @@ test "the longest cursor stays exact on the wire and the frame fits the socket b
         assert hub.subscriptions() == 0
     }
 }
+
+test "a signal omits the id field instead of resetting the browser cursor" {
+    let conn = http.ConnId { slot: 2, gen: 1 }
+    let d = signal(conn, "presence", "Ada")?
+    assert d.conn == conn
+    let wire = std.bytes.Bytes.new()
+    http.sse_event(mut wire, d.frame.event, d.frame.id, d.frame.data)
+    assert wire.to_str()? == "event: presence\ndata: \"Ada\"\n\n"
+}
+
+test "signals reject reserved names, field injection and oversized values" {
+    let conn = http.ConnId { slot: 2, gen: 1 }
+    for name in ["", "open", "error", "update", "snapshot", "x\nid: 3", "x\ry", std.text.repeat("x", 49)] {
+        assert (try signal(conn, name, 1u64)) is .Err(.InvalidPayload)
+    }
+    assert (try signal(conn, "active-users", std.text.repeat("a", 65_455))) is .Err(.PayloadTooLarge)
+}

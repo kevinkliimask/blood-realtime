@@ -9,6 +9,7 @@ Test what the subscriber can observe. Keep a test when it catches a plausible re
 | Focus one file | `.tools/blood test src/recovery_tests.blood` |
 | Check the public examples | `.tools/blood test examples/reconnect/` |
 | Exercise the HTTP consumer | `.tools/blood test examples/events/` |
+| Mix ordered edits with pointer positions | `.tools/blood test examples/events/presence_tests.blood` |
 | Check SSE framing, limits and recovery | `.tools/blood test sse/stream_tests.blood` |
 | Exercise delivery under pressure | `.tools/blood test src/delivery_tests.blood` |
 | Reproduce one seed | `.tools/blood test -k 'retained suffix' --seed 17` |
@@ -38,6 +39,8 @@ These are deterministic in-process tests. They do not measure transport throughp
 The [HTTP example](examples/events/events_tests.blood) runs a request through Blood's in-memory HTTP/1.1 handler and polls the resulting reader. The test harness has no socket or close callback, so the example closes that reader explicitly. [SSE tests](sse/stream_tests.blood) check invalid cursors, authorization, expiry, slot reuse, the encoded size boundary and exact wire fields.
 
 For a live host, follow the same ordered feed in two browser profiles. Compare the rendered line numbers and final state against an independent raw stream reader. Deny a third principal even with a valid copied ID. Cut a connection during publication and verify that the browser's automatic retry resumes the retained suffix. Reload and verify a fresh snapshot. Check for idle heartbeat comments, abort the requests and confirm that all reader counts and pending bytes return to zero.
+
+For a mixed stream, move a pointer several times between edits. Check the raw event block for an omitted `id` field. An empty `id:` would clear the browser's resume position. Reconnect after the signal, confirm that the next edit arrives in order and verify that an expired pointer disappears.
 
 ## Performance
 

@@ -108,6 +108,14 @@ Event data is JSON. IDs contain two unsigned decimal integers, `stream:revision`
 
 The adapter caps each encoded JSON value at 65,456 bytes, leaving space for framing in the 65,536-byte socket queue. Bound application inputs before encoding. A stalled write times out after 10 seconds. An idle stream receives a comment heartbeat every 5 seconds. A full socket queue disconnects that viewer. Size the hub's payload limit and the application's snapshot to fit, and bound any batches the application holds outside the hub.
 
+### Show live pointers alongside ordered edits
+
+The [shared canvas example](examples/events/presence_tests.blood) uses one HTTP connection for two different kinds of data. Edits use an ordered feed. Pointer positions use a separate `.Latest` feed, so a newer position replaces an unread one. Publish a complete roster when several people share a single latest-value feed.
+
+After an authorized poll, pass the replaceable value to `realtime.sse.signal(conn, "pointer", value)` and send the returned delivery on that connection. A signal omits the SSE `id` field. A disconnect immediately after a pointer update still resumes from the last ordered edit. Rebuild presence from current state on each join, expire inactive participants in the application and close both subscriptions on disconnect.
+
+Signal names accept 1–48 ASCII letters, digits, hyphens or underscores. The adapter reserves `snapshot`, `update`, `open` and `error`. Invalid names fail with `InvalidPayload`. Signals follow the same JSON size limit as ordered events.
+
 ## Development
 
 - `make verify` checks source style, tests, ownership, types and lint.

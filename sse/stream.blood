@@ -2,7 +2,7 @@
 namespace realtime.sse
 
 priv const QUEUE_BYTES: u64 = 65_536
-// Reserve space for the SSE field names, event name, two decimal u64s and delimiters.
+// Reserve space for the SSE field names, event name, optional cursor and delimiters.
 priv const MAX_DATA_BYTES: u64 = QUEUE_BYTES - 80
 
 /// Bound the socket queue separately from the hub's unread payload budget.
@@ -76,6 +76,25 @@ pub fn Stream.next<T: std.Json>(s: Stream<T>, mut hub: realtime.Hub) -> Option<h
 /// Release the reader. A repeated close is harmless even after slot reuse.
 pub fn Stream.close<T>(s: Stream<T>, mut hub: realtime.Hub) {
     hub.close(s.sub)
+}
+
+/// Frame already-authorized, replaceable state. Omit the id field to keep
+/// the browser's last ordered position intact on retry.
+pub fn signal<T: std.Json>(conn: http.ConnId, name: str, value: T)
+    -> http.SseDelivery fails { realtime.Error } {
+    if name.is_empty() || name.len() > 48 { fail .InvalidPayload }
+    match name {
+        "snapshot" | "update" | "open" | "error" => fail .InvalidPayload,
+        _ => (),
+    }
+    for i in 0u64..name.len() {
+        let b = name.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != '-' && b != '_' { fail .InvalidPayload }
+    }
+    let data = std.json.encode(value)
+    if data.len() > MAX_DATA_BYTES { fail .PayloadTooLarge }
+    let frame = http.SseFrame { event: name.clone(), id: "", data }
+    http.SseDelivery { conn, frame }
 }
 
 /// False means the stream is no longer writable. A queued frame is not an acknowledgement.

@@ -1,0 +1,48 @@
+namespace events
+
+@derive(Copy, std.Json)
+priv struct Position {
+    priv x: i64,
+    priv y: i64,
+}
+
+priv layer Participants: realtime.Access {
+    fn allows(principal: u64, channel: u64, action: realtime.Action) -> bool {
+        if channel != 1 && channel != 2 { return false }
+        if action == realtime.Action.Publish { return principal == 9 }
+        principal == 1
+    }
+}
+
+test "an ordered edit and the latest pointer share one connection" {
+    provide { Participants, std.sys.Clock.Fixed } {
+        let hub = realtime.Hub.new(realtime.Limits { capacity: 4, max_payload_bytes: 128 })?
+        let edits = hub.open<str>(1, 7, .Ordered)?
+        let pointer = hub.open<Position>(2, 8, .Latest)?
+        let conn = http.ConnId { slot: 1, gen: 1 }
+        let (stream, initial) = realtime.sse.connect(mut hub, edits, 1, conn, "", "")?
+        let .Some(snapshot) = initial else { fail NotFound {} }
+        let tab = hub.join(1, pointer)?
+        let _ = hub.publish(9, pointer, Position { x: 5, y: 1 })?
+        let _ = hub.publish(9, edits, "Add a note")?
+        let _ = hub.publish(9, pointer, Position { x: 42, y: -3 })?
+
+        let .Some(latest) = hub.poll(1, tab)? else { fail NotFound {} }
+        let cursor = realtime.sse.signal(stream.conn, "pointer", latest.value)?
+        assert cursor.conn == conn && cursor.frame.id.is_empty()
+        assert std.json.decode<Position>(cursor.frame.data)?.x == 42
+        assert hub.poll(1, tab)?.is_none()
+        hub.close(tab)
+        stream.close(mut hub)
+
+        // The last received frame was a pointer. The browser still resumes
+        // from the snapshot and recovers the missed edit.
+        let next = http.ConnId { slot: 1, gen: 2 }
+        let (resumed, first) = realtime.sse.connect(mut hub, edits, 1, next, snapshot.frame.id, "Add a note")?
+        assert first.is_none()
+        let .Some(edit) = resumed.next(mut hub)? else { fail NotFound {} }
+        assert edit.frame.id == "7:1" && std.json.decode<str>(edit.frame.data)? == "Add a note"
+        resumed.close(mut hub)
+        assert hub.subscriptions() == 0
+    }
+}
