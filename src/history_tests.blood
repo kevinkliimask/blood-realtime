@@ -27,7 +27,7 @@ test "limits and UTF-8 bytes are checked before changing the history" {
     assert h.window() == Window { stream: 7, floor: 0, head: 1 }
     let seen = Cursor { stream: 7, revision: 0 }
     let lines: Vec<str> = []
-    let _ = h.replay(.Some(seen)) { _, line => lines.push(line.clone()) }
+    let _ = h.replay(.Some(seen)) { _, line => lines.push(line.to_owned()) }
     assert lines == ["é"]
     assert h.publish("ok")?.revision == 2
 }
@@ -41,7 +41,7 @@ test "the last revision replays once and cannot wrap" {
     let lines: Vec<str> = []
     let _ = h.replay(.Some(seen)) { cursor, line =>
         assert cursor == last
-        lines.push(line.clone())
+        lines.push(line.to_owned())
     }
     assert lines == ["last"]
     assert h.window().head == std.u64.MAX

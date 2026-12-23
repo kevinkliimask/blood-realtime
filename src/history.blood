@@ -6,6 +6,10 @@ pub enum Error {
     InvalidLimits,
     PayloadTooLarge,
     Exhausted,
+    DuplicateChannel,
+    InvalidStream,
+    Closed,
+    InvalidPayload,
 }
 
 /// Each slot owns one encoded payload. Revisions are implicit in the ring.
@@ -20,11 +24,15 @@ pub struct History {
 /// Allocate slots on demand. Both slot storage and the maximum retained
 /// payload size must fit their byte counters.
 pub fn History.new(stream: u64, capacity: u64, max_payload_bytes: u64) -> History fails { Error } {
+    validate_history(capacity, max_payload_bytes)?
+    History { stream, capacity, max_payload_bytes, head: 0, entries: [] }
+}
+
+priv fn validate_history(capacity: u64, max_payload_bytes: u64) fails { Error } {
     if capacity == 0 || max_payload_bytes == 0 || capacity > std.u64.MAX / std.mem.size_of<str>()
         || capacity > std.u64.MAX / max_payload_bytes {
         fail .InvalidLimits
     }
-    History { stream, capacity, max_payload_bytes, head: 0, entries: [] }
 }
 
 pub fn History.window(h: History) -> Window {
@@ -45,12 +53,18 @@ pub fn History.publish(mut h: History, payload: str) -> Cursor fails { Error } {
 }
 
 /// Visit borrowed payloads in revision order. Snapshot and Live visit nothing.
-pub fn History.replay(h: History, cursor: Option<Cursor>, visit: (Cursor, str) -> ()) -> Recovery {
+pub fn History.replay(h: History, cursor: Option<Cursor>, visit: (Cursor, view str) -> () from {}) -> Recovery {
     let result = h.window().recover(cursor)
     if result is .Replay { first, last } {
         for offset in (first - 1)..last {
-            visit(Cursor { stream: h.stream, revision: offset + 1 }, h.entries[offset % h.capacity])
+            let payload: view str = payload_at(h, offset)
+            visit(Cursor { stream: h.stream, revision: offset + 1 }, payload)
         }
     }
     result
+}
+
+// The caller has established that offset + 1 is in the retained window.
+priv fn payload_at(h: History, offset: u64) -> view str from { h } {
+    h.entries[offset % h.capacity]
 }

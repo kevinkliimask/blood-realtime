@@ -1,0 +1,114 @@
+/// Synchronous local delivery. One owner serializes all mutations.
+namespace realtime
+
+/// A typed reference to one generation, created by the application.
+@derive(Copy)
+pub struct Feed<T> {
+    priv channel: u64,
+    priv stream: u64,
+}
+
+/// Each join gets its own identity, even within the same connection.
+@derive(Copy)
+pub struct Subscription<T> {
+    priv feed: Feed<T>,
+    priv id: u64,
+}
+
+@derive(Copy)
+pub struct Event<T> {
+    pub cursor: Cursor,
+    pub value: T,
+}
+
+priv struct Topic {
+    priv channel: u64,
+    priv history: History,
+}
+
+// The unread suffix in history is the queue. No per-viewer payload copies.
+@derive(Copy)
+priv struct Reader {
+    priv id: u64,
+    priv seen: Cursor,
+}
+
+pub struct Hub {
+    priv capacity: u64,
+    priv max_payload_bytes: u64,
+    priv last_stream: u64,
+    priv last_id: u64,
+    priv topics: Vec<Topic>,
+    priv readers: Vec<Reader>,
+}
+
+pub fn Hub.new(capacity: u64, max_payload_bytes: u64) -> Hub fails { Error } {
+    validate_history(capacity, max_payload_bytes)?
+    Hub { capacity, max_payload_bytes, last_stream: 0, last_id: 0, topics: [], readers: [] }
+}
+
+/// Use increasing, nonzero stream IDs. A retired generation cannot be reopened.
+pub fn Hub.open<T: std.Json>(mut h: Hub, channel: u64, stream: u64) -> Feed<T> fails { Error } {
+    if stream <= h.last_stream { fail .InvalidStream }
+    for topic in h.topics {
+        if topic.channel == channel { fail .DuplicateChannel }
+    }
+    let history = History.new(stream, h.capacity, h.max_payload_bytes)?
+    h.topics.push(Topic { channel, history })
+    h.last_stream = stream
+    Feed<T> { channel, stream }
+}
+
+priv fn topic_index<T>(h: Hub, feed: Feed<T>) -> u64 fails { Error } {
+    for i in 0u64..h.topics.len() {
+        let topic = h.topics[i]
+        if topic.channel == feed.channel && topic.history.window().stream == feed.stream { return i }
+    }
+    fail .Closed
+}
+
+/// Retire the feed and all of its subscriptions together.
+pub fn Hub.retire<T>(mut h: Hub, feed: Feed<T>) {
+    h.readers.retain { r => r.seen.stream != feed.stream }
+    h.topics.retain { t => t.history.window().stream != feed.stream }
+}
+
+/// Subscribe to new events from the current head.
+pub fn Hub.join<T>(mut h: Hub, feed: Feed<T>) -> Subscription<T> fails { Error } {
+    let i = topic_index(h, feed)?
+    if h.last_id == std.u64.MAX { fail .Exhausted }
+    let seen = Cursor { stream: feed.stream, revision: h.topics[i].history.window().head }
+    h.last_id += 1
+    h.readers.push(Reader { id: h.last_id, seen })
+    Subscription<T> { feed, id: h.last_id }
+}
+
+pub fn Hub.subscriptions(h: Hub) -> u64 { h.readers.len() }
+
+/// Closing a tab drops only that tab's pending work. History survives until retirement.
+pub fn Hub.close<T>(mut h: Hub, sub: Subscription<T>) {
+    h.readers.retain { r => r.id != sub.id || r.seen.stream != sub.feed.stream }
+}
+
+/// A returned cursor confirms append, never receipt by a subscriber.
+pub fn Hub.publish<T: std.Json>(mut h: Hub, feed: Feed<T>, value: T) -> Cursor fails { Error } {
+    let i = topic_index(h, feed)?
+    let cursor = h.topics[i].history.publish(std.json.encode(value))?
+    let floor = h.topics[i].history.window().floor
+    h.readers.retain { r => r.seen.stream != feed.stream || r.seen.revision >= floor }
+    cursor
+}
+
+/// Return one owned event. Closed means the caller must stop or reconnect.
+pub fn Hub.poll<T: std.Json>(mut h: Hub, sub: Subscription<T>) -> Option<Event<T>> fails { Error } {
+    let i = topic_index(h, sub.feed)?
+    let index = h.readers.find_index { r => r.id == sub.id && r.seen.stream == sub.feed.stream }
+    let .Some(j) = index else { fail .Closed }
+    let seen = h.readers[j].seen
+    if seen.revision == h.topics[i].history.window().head { return .None }
+    let payload = payload_at(h.topics[i].history, seen.revision)
+    let value = std.json.decode<T>(payload) catch { std.json.Bad { .. } => fail .InvalidPayload }
+    let cursor = Cursor { stream: seen.stream, revision: seen.revision + 1 }
+    h.readers[j].seen = cursor
+    .Some(Event<T> { cursor, value })
+}

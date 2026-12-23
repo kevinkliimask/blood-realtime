@@ -1,0 +1,46 @@
+namespace realtime
+
+test "retiring a channel releases readers and makes old handles unusable" {
+    let hub = Hub.new(2, 16)?
+    let a = hub.open<str>(10, 7)?
+    assert (try hub.open<str>(10, 8)) is .Err(.DuplicateChannel)
+    let tab = hub.join(a)?
+    let _ = hub.publish(a, "old")?
+    hub.retire(a)
+    assert hub.subscriptions() == 0
+    assert (try hub.open<str>(10, 7)) is .Err(.InvalidStream)
+    let replacement = hub.open<str>(10, 8)?
+    let fresh = hub.join(replacement)?
+    assert (try hub.poll(tab)) is .Err(.Closed)
+    assert (try hub.publish(a, "stale")) is .Err(.Closed)
+    assert (try hub.join(a)) is .Err(.Closed)
+    hub.retire(a)
+    assert hub.publish(replacement, "new")? == Cursor { stream: 8, revision: 1 }
+    let .Some(event) = hub.poll(fresh)? else { fail NotFound {} }
+    assert event.value == "new"
+}
+
+test "an unread eviction detaches only the lagging tab" {
+    let hub = Hub.new(2, 8)?
+    let feed = hub.open<str>(1, 7)?
+    let slow = hub.join(feed)?
+    let _ = hub.publish(feed, "before")?
+    let fast = hub.join(feed)?
+    assert hub.poll(fast)?.is_none()
+    assert (try hub.publish(feed, "too big")) is .Err(.PayloadTooLarge)
+    let _ = hub.publish(feed, "A")?
+    let _ = hub.publish(feed, "B")?
+    assert hub.subscriptions() == 1
+    assert (try hub.poll(slow)) is .Err(.Closed)
+    for value in ["A", "B"] {
+        let .Some(event) = hub.poll(fast)? else { fail NotFound {} }
+        assert event.value == value
+    }
+    assert hub.poll(fast)?.is_none()
+    hub.close(fast)
+    let next = hub.join(feed)?
+    assert hub.publish(feed, "C")?.revision == 4
+    hub.close(fast)
+    let .Some(event) = hub.poll(next)? else { fail NotFound {} }
+    assert event.value == "C"
+}

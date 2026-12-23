@@ -10,7 +10,7 @@ test "a viewer at A recovers B through D after A is evicted" {
     let lines: Vec<str> = []
     let result = log.replay(.Some(a)) { cursor, line =>
         assert cursor.revision == lines.len() + 2
-        lines.push(line.clone())
+        lines.push(line.to_owned())
     }
     assert result == realtime.Recovery.Replay { first: 2, last: 4 }
     assert lines == ["B", "C", "D"]
