@@ -1,0 +1,37 @@
+#!/bin/sh
+# Install the pinned archive in this checkout, including its matching std-store and skill.
+set -eu
+version=$(awk -F '"' '/^    toolchain: / {print $2}' workspace.blood)
+case "$version/$(uname -sm)" in
+    "0.0.19/Darwin arm64")
+        platform=macos-arm64
+        digest=7cbb55dae59d7224e2d1fb1c6a204a4d360105c258f7a8a0e463637ced922128 ;;
+    "0.0.19/Linux x86_64")
+        platform=linux-x86_64
+        digest=1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8 ;;
+    "0.0.19/Linux aarch64")
+        platform=linux-arm64
+        digest=248d179c4d42c238a05ab8508b5de2c9ee32782290532274e8056393e46d1e90 ;;
+    *) echo "No verified Blood $version archive configured for $(uname -sm)" >&2; exit 1 ;;
+esac
+if [ ! -e .tools ]; then
+    tmp=$(mktemp -d .toolchain-XXXXXXXX)
+    trap 'rm -rf "$tmp"' EXIT
+    archive="blood-$version-$platform.tar.gz"
+    curl -fsSL --retry 2 --max-time 300 -o "$tmp/release" \
+        "https://github.com/anomalyco/blood/releases/download/v$version/$archive"
+    printf '%s  %s\n' "$digest" "$tmp/release" | shasum -a 256 -c -
+    mkdir "$tmp/tools"
+    tar -xzf "$tmp/release" -C "$tmp/tools"
+    mv "$tmp/tools" .tools
+fi
+if [ ! -x .tools/blood ] || [ ! -s .tools/std-store/sysroot.k2 ] ||
+    [ ! -s .tools/share/skill/SKILL.md ] || [ "$(cat .tools/share/skill/.version)" != "$version" ]; then
+    echo "Unexpected .tools contents. Move that directory aside and rerun make setup." >&2
+    exit 1
+fi
+mkdir -p .agents/skills
+if [ ! -e .agents/skills/blood ]; then
+    ln -s ../../.tools/share/skill .agents/skills/blood
+fi
+.tools/blood --version

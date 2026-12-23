@@ -1,0 +1,16 @@
+name: Feature proposal
+description: Describe an application behavior that the library should support.
+body:
+  - type: textarea
+    id: use-case
+    attributes:
+      label: What does your application need to do?
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Smallest useful example
+      description: Show how a publisher and viewer would experience this change, including failure or reconnection.
+    validations:
+      required: true

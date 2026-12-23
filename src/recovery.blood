@@ -1,0 +1,39 @@
+/// Decide how a subscriber catches up with one ordered stream.
+namespace realtime
+
+/// A position belongs to one generation of one channel. Never reuse a stream
+/// identifier when a channel is recreated or its revision counter is reset.
+@derive(Copy, Eq, Show)
+pub struct Cursor {
+    pub stream: u64,
+    pub revision: u64,
+}
+
+/// Revisions start at one. The retained interval is (floor, head].
+/// A client at floor can still recover every event it missed.
+@derive(Copy, Eq, Show)
+pub struct Window {
+    pub stream: u64,
+    pub floor: u64,
+    pub head: u64,
+}
+
+/// Snapshot replaces local state. Replay includes both endpoints. Live means
+/// the subscriber already has everything up to this window's head.
+@derive(Copy, Eq, Show)
+pub enum Recovery {
+    Snapshot,
+    Replay { first: u64, last: u64 },
+    Live,
+}
+
+/// Call after authorizing the subscriber. A cursor conveys no access rights.
+/// A missing, foreign, expired or future position requires a fresh snapshot.
+pub fn Window.recover(window: Window, cursor: Option<Cursor>) -> Recovery {
+    let .Some(seen) = cursor else { return .Snapshot }
+    if seen.stream != window.stream || seen.revision < window.floor || seen.revision > window.head {
+        return .Snapshot
+    }
+    if seen.revision == window.head { return .Live }
+    .Replay { first: seen.revision + 1, last: window.head }
+}

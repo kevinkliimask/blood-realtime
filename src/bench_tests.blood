@@ -1,0 +1,21 @@
+namespace realtime
+
+/// One step tests a fixed set of 128 cursors. The checksum must stay the same
+/// when the benchmark runner calibrates a different number of steps.
+pub fn bench_recover(mut b: std.perf.Bencher) -> u64 {
+    let window = Window { stream: 7, floor: 32, head: 96 }
+    let checksum: u64 = 0
+    while b.step() {
+        let total: u64 = 0
+        for revision in 0u64..128u64 {
+            let cursor = Cursor { stream: 7, revision: revision.black_box() }
+            total += match window.recover(.Some(cursor)) {
+                .Snapshot => 0u64,
+                .Live => 1u64,
+                .Replay { first, last } => last - first + 1,
+            }
+        }
+        checksum = total.black_box()
+    }
+    checksum
+}

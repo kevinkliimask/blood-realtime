@@ -1,0 +1,22 @@
+name: Bug report
+description: Show a reproducible difference between expected and observed behavior.
+body:
+  - type: textarea
+    id: steps
+    attributes:
+      label: Minimal reproduction
+      description: Include commands, event order and any seed or replay token. Remove private data.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual results
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Blood version, project revision, OS and CPU architecture
+    validations:
+      required: true

@@ -1,0 +1,5 @@
+Package {
+    name: "reconnect"
+    deps: [Dep { name: "realtime" }]
+    caps: []
+}

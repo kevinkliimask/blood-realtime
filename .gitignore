@@ -1,0 +1,13 @@
+.blood/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/.tools/
+/.toolchain-*/
+/.agents/skills/blood
+/.local/
+/.DS_Store
