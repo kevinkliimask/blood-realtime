@@ -1,0 +1,61 @@
+namespace reconnect
+
+priv layer Access.Log: realtime.Access {
+    fn allows(principal: u64, channel: u64, action: realtime.Action) -> bool {
+        if action == realtime.Action.Publish { return principal == 9 }
+        principal == 1 && channel == 10
+    }
+}
+
+test "the first live line follows the complete replay" {
+    provide { Access.Log, std.sys.Clock.Fixed } {
+        let hub = realtime.Hub.new(realtime.Limits { capacity: 8, max_payload_bytes: 32 })?
+        let log = hub.open<str>(10, 7, .Ordered)?
+        for n in 1u64..=40u64 {
+            let _ = hub.publish(9, log, "line $n")?
+        }
+        let applied = hub.snapshot_cursor(1, log)?
+        for n in 41u64..=47u64 {
+            let _ = hub.publish(9, log, "line $n")?
+        }
+        let tab = hub.resume(1, log, applied)?
+        let _ = hub.publish(9, log, "line 48")?
+        for n in 41u64..=48u64 {
+            let .Some(event) = hub.poll(1, tab)? else { fail NotFound {} }
+            assert event.cursor == realtime.Cursor { stream: 7, revision: n }
+            assert event.value == "line $n"
+        }
+        assert hub.poll(1, tab)?.is_none()
+        assert hub.pending_bytes() == 0
+        hub.close(tab)
+    }
+}
+
+test "an expired snapshot is replaced before subscribing" {
+    provide { Access.Log, std.sys.Clock.Fixed } {
+        let hub = realtime.Hub.new(realtime.Limits { capacity: 2, max_payload_bytes: 32 })?
+        let log = hub.open<str>(10, 7, .Ordered)?
+        let journal: Vec<str> = []
+        let _ = hub.publish(9, log, "A")?
+        journal.push("A")
+        let old = hub.snapshot_cursor(1, log)?
+        for line in ["B", "C", "D"] {
+            let _ = hub.publish(9, log, line)?
+            journal.push(line.clone())
+        }
+        assert (try hub.resume(1, log, old)) is .Err(.SnapshotRequired)
+        assert hub.subscriptions() == 0 && hub.pending_bytes() == 0
+
+        // Capture the application state and its cursor together, then let
+        // the owner keep publishing while the viewer applies the snapshot.
+        let lines = journal.clone()
+        let fresh = hub.snapshot_cursor(1, log)?
+        let _ = hub.publish(9, log, "E")?
+        let tab = hub.resume(1, log, fresh)?
+        let .Some(event) = hub.poll(1, tab)? else { fail NotFound {} }
+        assert event.cursor.revision == fresh.revision + 1
+        lines.push(move event.value)
+        assert lines == ["A", "B", "C", "D", "E"]
+        hub.close(tab)
+    }
+}

@@ -21,8 +21,8 @@ priv layer Access.Build: realtime.Access {
 test "two log tabs receive the same line and a progress viewer stays isolated" {
     provide { Access.Build, std.sys.Clock.Fixed } {
         let hub = realtime.Hub.new(realtime.Limits { capacity: 3, max_payload_bytes: 128 })?
-        let log = hub.open<Line>(10, 7)?
-        let progress = hub.open<Progress>(20, 8)?
+        let log = hub.open<Line>(10, 7, .Ordered)?
+        let progress = hub.open<Progress>(20, 8, .Latest)?
         let first = hub.join(1, log)?
         let second = hub.join(1, log)?
         let other = hub.join(2, progress)?
@@ -50,5 +50,46 @@ test "two log tabs receive the same line and a progress viewer stays isolated" {
         hub.close(second)
         hub.close(other)
         assert hub.subscriptions() == 0
+    }
+}
+
+test "replaceable progress reserves only its newest value alongside ordered logs" {
+    let limits = realtime.Limits {
+        capacity: 4, max_payload_bytes: 32, max_pending_bytes: 6, max_viewer_bytes: 3,
+    }
+    provide { Access.Build, std.sys.Clock.Test } {
+        let hub = realtime.Hub.new(limits)?
+        let log = hub.open<str>(10, 7, .Ordered)?
+        let progress = hub.open<u64>(20, 8, .Latest)?
+        let start = hub.snapshot_cursor(2, progress)?
+        let lines = hub.join(1, log)?
+        let updates = hub.join(2, progress)?
+        let _ = hub.publish(9, log, "A")?
+        for percent in 1u64..=100u64 {
+            let _ = hub.publish(9, progress, percent)?
+        }
+        assert hub.pending_bytes() == 6
+        let .Some(done) = hub.poll(2, updates)? else { fail NotFound {} }
+        assert done.value == 100 && done.cursor.revision == 100
+        assert hub.poll(2, updates)?.is_none()
+        assert hub.pending_bytes() == 3
+        let .Some(line) = hub.poll(1, lines)? else { fail NotFound {} }
+        assert line.value == "A" && line.cursor.revision == 1
+        assert hub.pending_bytes() == 0
+        hub.close(updates)
+
+        let resumed = hub.resume(2, progress, start)?
+        assert hub.pending_bytes() == 3
+        let .Some(last) = hub.poll(2, resumed)? else { fail NotFound {} }
+        assert last.cursor == done.cursor && last.value == done.value
+        assert hub.poll(2, resumed)?.is_none()
+        assert (try hub.resume(2, progress, line.cursor)) is .Err(.SnapshotRequired)
+        let future = realtime.Cursor { stream: 8, revision: 101 }
+        assert (try hub.resume(2, progress, future)) is .Err(.SnapshotRequired)
+        std.sys.Clock.Test.advance(std.time.nanos(limits.max_age_ns))
+        assert (try hub.resume(2, progress, start)) is .Err(.SnapshotRequired)
+        hub.close(lines)
+        hub.close(resumed)
+        assert hub.subscriptions() == 0 && hub.pending_bytes() == 0
     }
 }

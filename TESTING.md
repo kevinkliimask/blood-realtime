@@ -7,7 +7,8 @@ Test what the subscriber can observe. Keep a test when it catches a plausible re
 | Check | Command |
 | --- | --- |
 | Focus one file | `.tools/blood test src/recovery_tests.blood` |
-| Check the public example | `.tools/blood test examples/reconnect/` |
+| Check the public examples | `.tools/blood test examples/reconnect/` |
+| Exercise delivery under pressure | `.tools/blood test src/delivery_tests.blood` |
 | Reproduce one seed | `.tools/blood test -k 'retained suffix' --seed 17` |
 | Run normal checks | `make verify` |
 | Check optimized, guarded and seeded runs | `make extended` |
@@ -23,6 +24,12 @@ Blood can reuse a previous test result. Read the selected, executed and cached c
 - **Transport behavior** needs a real loopback connection for framing, reconnect headers, cancellation and cleanup. Use one browser test for behavior that requires a real browser, such as automatic EventSource retry. Never direct load tests at a public server.
 
 For regressions, demonstrate the failure before fixing it. Prefer extending a focused test over adding another copy of a scenario. Keep subscriber state and delivered IDs in assertions. Mock call counts rarely prove correctness.
+
+## Replay and cancellation
+
+The extended seed sweep covers cursor decisions, the history ring against a list, and a viewer reconnecting to a running feed. [Delivery tests](src/delivery_tests.blood) also check both join orders under byte pressure and cancel 32 readers at different points in replay. The publisher stops on the overflow event so a later publish cannot hide a missed disconnect. Verify the actual payloads and cursors alongside pending-byte and subscription counts.
+
+These are deterministic in-process tests. They do not measure transport throughput or prove client receipt.
 
 ## Performance
 

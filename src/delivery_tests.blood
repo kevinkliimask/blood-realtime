@@ -1,0 +1,128 @@
+namespace realtime
+
+priv layer Access.Log: Access {
+    fn allows(principal: u64, channel: u64, action: Action) -> bool {
+        if action == Action.Publish { return principal == 9 }
+        channel == 10 && principal != 9
+    }
+}
+
+test "the final publish under shared byte pressure reaches the caught-up viewer" {
+    let limits = Limits { capacity: 4, max_payload_bytes: 8, max_pending_bytes: 6 }
+    provide { Access.Log, std.sys.Clock.Fixed } {
+        for slow_first in [true, false] {
+            let hub = Hub.new(limits)?
+            let log = hub.open<str>(10, 7, .Ordered)?
+            let start = hub.snapshot_cursor(1, log)?
+            let first = hub.join(1, log)?
+            let second = hub.join(2, log)?
+            let slow = if slow_first { first } else { second }
+            let fast = if slow_first { second } else { first }
+            let slow_id = if slow_first { 1u64 } else { 2u64 }
+            let fast_id = 3 - slow_id
+            let _ = hub.publish(9, log, "A")?
+            let .Some(a) = hub.poll(fast_id, fast)? else { fail NotFound {} }
+            assert a.value == "A" && a.cursor.revision == 1
+            let _ = hub.publish(9, log, "B")?
+            assert (try hub.poll(slow_id, slow)) is .Err(.Closed)
+            let .Some(b) = hub.poll(fast_id, fast)? else { fail NotFound {} }
+            assert b.value == "B" && b.cursor.revision == 2
+            assert hub.pending_bytes() == 0
+            let recovered = hub.resume(slow_id, log, start)?
+            for expected in ["A", "B"] {
+                let .Some(event) = hub.poll(slow_id, recovered)? else { fail NotFound {} }
+                assert event.value == expected
+            }
+            hub.close(recovered)
+            hub.close(fast)
+            assert hub.subscriptions() == 0 && hub.pending_bytes() == 0
+        }
+    }
+}
+
+test "a larger replacement prioritizes the caught-up viewer under byte pressure" {
+    let limits = Limits { capacity: 4, max_payload_bytes: 8, max_pending_bytes: 6 }
+    provide { Access.Log, std.sys.Clock.Fixed } {
+        let hub = Hub.new(limits)?
+        let feed = hub.open<str>(10, 7, .Latest)?
+        let slow = hub.join(1, feed)?
+        let fast = hub.join(2, feed)?
+        let _ = hub.publish(9, feed, "A")?
+        let _ = hub.poll(2, fast)?
+        let _ = hub.publish(9, feed, "BB")?
+        assert (try hub.poll(1, slow)) is .Err(.Closed)
+        let .Some(event) = hub.poll(2, fast)? else { fail NotFound {} }
+        assert event.value == "BB" && event.cursor.revision == 2
+        assert hub.pending_bytes() == 0
+    }
+}
+
+test "cancelling during replay releases all remaining work across viewers" {
+    let limits = Limits { capacity: 16, max_payload_bytes: 32, max_pending_bytes: 2048 }
+    provide { Access.Log, std.sys.Clock.Fixed } {
+        let hub = Hub.new(limits)?
+        let log = hub.open<str>(10, 7, .Ordered)?
+        let start = hub.snapshot_cursor(1, log)?
+        for n in 1u64..=12u64 {
+            let _ = hub.publish(9, log, "$n")?
+        }
+        let tabs: Vec<Subscription<str>> = []
+        for id in 100u64..132u64 {
+            tabs.push(hub.resume(id, log, start)?)
+        }
+        let _ = hub.publish(9, log, "13")?
+        assert hub.subscriptions() == 32
+        assert hub.pending_bytes() == 32 * (9 * 3 + 4 * 4)
+        for i in 0u64..tabs.len() {
+            for n in 1u64..=(i % 13 + 1) {
+                let .Some(event) = hub.poll(i + 100, tabs[i])? else { fail NotFound {} }
+                assert event.cursor.revision == n && event.value == "$n"
+            }
+            hub.close(tabs[i])
+            assert (try hub.poll(i + 100, tabs[i])) is .Err(.Closed)
+        }
+        assert hub.subscriptions() == 0 && hub.pending_bytes() == 0
+    }
+}
+
+test "retained suffix stays ordered through disconnects, resumes and wraps" (seed: u64) {
+    let capacity = 1 + seed % 8
+    let limits = Limits { capacity, max_payload_bytes: 32 }
+    provide { Access.Log, std.sys.Clock.Fixed } {
+        let hub = Hub.new(limits)?
+        let log = hub.open<str>(10, 7, .Ordered)?
+        let fast = hub.join(1, log)?
+        let applied = hub.snapshot_cursor(2, log)?
+        let journal: Vec<str> = []
+        for step in 1u64..=48u64 {
+            let value = "line $step"
+            let _ = hub.publish(9, log, value)?
+            journal.push(move value)
+            let .Some(live) = hub.poll(1, fast)? else { fail NotFound {} }
+            assert live.value == journal[step - 1] && live.cursor.revision == step
+            if (seed % 11 + step * 7) % 5 == 0 || step == 48 {
+                let missed = step - applied.revision
+                if missed > capacity {
+                    assert (try hub.resume(2, log, applied)) is .Err(.SnapshotRequired)
+                    applied = hub.snapshot_cursor(2, log)?
+                    assert applied.revision == journal.len()
+                } else {
+                    let tab = hub.resume(2, log, applied)?
+                    let take = if step == 48 { missed } else { (seed % 13 + step) % (missed + 1) }
+                    for _ in 0u64..take {
+                        let .Some(event) = hub.poll(2, tab)? else { fail NotFound {} }
+                        assert event.cursor == Cursor { stream: 7, revision: applied.revision + 1 }
+                        assert event.value == journal[applied.revision]
+                        applied = event.cursor
+                    }
+                    hub.close(tab)
+                }
+                assert hub.subscriptions() == 1 && hub.pending_bytes() == 0
+            }
+        }
+        assert applied.revision == 48
+        assert hub.poll(1, fast)?.is_none()
+        hub.close(fast)
+        assert hub.subscriptions() == 0 && hub.pending_bytes() == 0
+    }
+}

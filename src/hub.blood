@@ -1,6 +1,13 @@
 /// Synchronous local delivery. One owner serializes all mutations.
 namespace realtime
 
+/// Ordered feeds require a contiguous suffix. Each Latest value replaces all earlier state.
+@derive(Copy, Eq, Show)
+pub enum Delivery {
+    Ordered,
+    Latest,
+}
+
 /// A typed reference to one generation, created by the application.
 @derive(Copy)
 pub struct Feed<T> {
@@ -26,6 +33,7 @@ pub struct Event<T> {
 priv struct Topic {
     priv channel: u64,
     priv history: History,
+    priv delivery: Delivery,
 }
 
 // The unread suffix in history is the queue. No per-viewer payload copies.
@@ -62,14 +70,16 @@ pub fn Hub.new(limits: Limits) -> Hub fails { Error } {
 }
 
 /// Use increasing, nonzero stream IDs. A retired generation cannot be reopened.
-pub fn Hub.open<T: std.Json>(mut h: Hub, channel: u64, stream: u64) -> Feed<T> fails { Error } {
+pub fn Hub.open<T: std.Json>(mut h: Hub, channel: u64, stream: u64, delivery: Delivery)
+    -> Feed<T> fails { Error } {
     if stream <= h.last_stream { fail .InvalidStream }
     if h.topics.len() >= h.limits.max_topics { fail .TopicLimit }
     for topic in h.topics {
         if topic.channel == channel { fail .DuplicateChannel }
     }
-    let history = History.new(stream, h.limits.capacity, h.limits.max_payload_bytes)?
-    h.topics.push(Topic { channel, history })
+    let capacity = if delivery == Delivery.Latest { 1u64 } else { h.limits.capacity }
+    let history = History.new(stream, capacity, h.limits.max_payload_bytes)?
+    h.topics.push(Topic { channel, history, delivery })
     h.last_stream = stream
     Feed<T> { channel, stream }
 }
@@ -189,10 +199,15 @@ pub fn Hub.resume<T>(mut h: Hub, principal: u64, feed: Feed<T>, seen: Cursor) ->
     authorize(principal, feed.channel, .Replay)?
     let i = topic_index(h, feed)?
     h.expire()
-    let bytes = 0u64
-    let result = h.topics[i].history.replay(.Some(seen)) { _, payload => bytes += payload.len() }
-    if result is .Snapshot { fail .SnapshotRequired }
     let head = h.topics[i].history.window().head
+    // Latest has one self-contained value. Keep the supplied generation so
+    // Window.recover still rejects foreign, expired and future positions.
+    let start = if h.topics[i].delivery == Delivery.Latest && seen.revision < head {
+        Cursor { stream: seen.stream, revision: head - 1 }
+    } else { seen }
+    let bytes = 0u64
+    let result = h.topics[i].history.replay(.Some(start)) { _, payload => bytes += payload.len() }
+    if result is .Snapshot { fail .SnapshotRequired }
     register(mut h, principal, feed, seen, bytes, head)?
 }
 
@@ -226,44 +241,69 @@ pub fn Hub.publish<T: std.Json>(mut h: Hub, principal: u64, feed: Feed<T>, value
     let payload = std.json.encode(value)
     let now = std.sys.Clock.now()
     expire_at(mut h, now)
+    let delivery = h.topics[i].delivery
+    let before = h.topics[i].history.window()
     let cursor = append(mut h.topics[i].history, payload, now)?
-    let window = h.topics[i].history.window()
-    detach_behind(mut h, window)
-    enqueue(mut h, feed.stream, payload.len())
+    let after = h.topics[i].history.window()
+    if delivery == Delivery.Ordered && after.floor != before.floor {
+        detach_behind(mut h, after)
+    }
+    let previous = Cursor { stream: feed.stream, revision: before.head }
+    enqueue(mut h, previous, payload.len(), delivery)
     cursor
 }
 
-// Charge each tab before extending its unread suffix. A rejected tab is
-// detached, so even the final missed event is observable on its next poll.
-priv fn enqueue(mut h: Hub, stream: u64, bytes: u64) {
-    let total = h.pending_bytes()
-    let limits = h.limits
+// Keep other feeds' reservations. Rebuild this feed's budget in two passes
+// so a stalled tab cannot crowd out a caught-up tab on the final publish.
+priv fn enqueue(mut h: Hub, previous: Cursor, bytes: u64, delivery: Delivery) {
+    let remaining = h.limits.max_pending_bytes
+    let per_viewer = h.limits.max_viewer_bytes
     for v in mut h.viewers {
-        total = enqueue_viewer(mut v, stream, bytes, limits, total)
+        for tab in mut v.tabs {
+            if tab.seen.stream != previous.stream {
+                remaining -= tab.pending
+            } else if delivery == Delivery.Latest {
+                // Supersede the old value without advancing the reader's cursor.
+                tab.pending = 0
+                tab.replay_through = 0
+            }
+        }
+    }
+    for ready in [true, false] {
+        for v in mut h.viewers {
+            remaining -= enqueue_viewer(mut v, previous, bytes, ready, per_viewer, remaining)
+        }
     }
     remove_empty(mut h)
 }
 
-priv fn enqueue_viewer(mut v: Viewer, stream: u64, bytes: u64, limits: Limits, pending: u64) -> u64 {
-    let total = pending
-    let used = viewer_bytes(v)
+priv fn enqueue_viewer(mut v: Viewer, previous: Cursor, bytes: u64, ready: bool,
+    per_viewer: u64, remaining: u64) -> u64 {
+    let room = per_viewer
+    for tab in v.tabs {
+        // Other feeds and tabs admitted in the first pass already have a reservation.
+        if tab.seen.stream != previous.stream || (!ready && tab.seen == previous) {
+            room -= tab.pending
+        }
+    }
+    let budget = std.num.min(room, remaining)
+    let available = budget
     v.tabs.retain { tab =>
-        if tab.seen.stream != stream {
+        if tab.seen.stream != previous.stream || (tab.seen == previous) != ready {
             true
-        } else if bytes > limits.max_pending_bytes - total || bytes > limits.max_viewer_bytes - used {
-            total -= tab.pending
-            used -= tab.pending
+        } else if tab.pending > available || bytes > available - tab.pending {
             false
         } else {
-            total += bytes
-            used += bytes
+            available -= tab.pending + bytes
             true
         }
     }
     for tab in mut v.tabs {
-        if tab.seen.stream == stream { tab.pending += bytes }
+        if tab.seen.stream == previous.stream && (tab.seen == previous) == ready {
+            tab.pending += bytes
+        }
     }
-    total
+    budget - available
 }
 
 /// Return one owned event. Closed means the caller must stop or reconnect.
@@ -286,10 +326,12 @@ pub fn Hub.poll<T: std.Json>(mut h: Hub, principal: u64, sub: Subscription<T>) -
         fail .Denied
     }
     let i = topic_index(h, sub.feed)?
-    if seen.revision == h.topics[i].history.window().head { return .None }
-    let payload = payload_at(h.topics[i].history, seen.revision)
+    let head = h.topics[i].history.window().head
+    if seen.revision == head { return .None }
+    let revision = if h.topics[i].delivery == Delivery.Latest { head } else { seen.revision + 1 }
+    let payload = payload_at(h.topics[i].history, revision - 1)
     let value = std.json.decode<T>(payload) catch { std.json.Bad { .. } => fail .InvalidPayload }
-    let cursor = Cursor { stream: seen.stream, revision: seen.revision + 1 }
+    let cursor = Cursor { stream: seen.stream, revision }
     h.viewers[v].tabs[j].pending -= payload.len()
     h.viewers[v].tabs[j].seen = cursor
     .Some(Event<T> { cursor, value })

@@ -9,14 +9,14 @@ priv layer Access.Local: Access {
 test "retiring a channel releases readers and makes old handles unusable" {
     provide { Access.Local, std.sys.Clock.Fixed } {
         let hub = Hub.new(Limits { capacity: 2, max_payload_bytes: 16 })?
-        let a = hub.open<str>(10, 7)?
-        assert (try hub.open<str>(10, 8)) is .Err(.DuplicateChannel)
+        let a = hub.open<str>(10, 7, .Ordered)?
+        assert (try hub.open<str>(10, 8, .Ordered)) is .Err(.DuplicateChannel)
         let tab = hub.join(1, a)?
         let _ = hub.publish(1, a, "old")?
         hub.retire(a)
         assert hub.subscriptions() == 0
-        assert (try hub.open<str>(10, 7)) is .Err(.InvalidStream)
-        let replacement = hub.open<str>(10, 8)?
+        assert (try hub.open<str>(10, 7, .Ordered)) is .Err(.InvalidStream)
+        let replacement = hub.open<str>(10, 8, .Ordered)?
         let fresh = hub.join(1, replacement)?
         assert (try hub.poll(1, tab)) is .Err(.Closed)
         assert (try hub.publish(1, a, "stale")) is .Err(.Closed)
@@ -31,7 +31,7 @@ test "retiring a channel releases readers and makes old handles unusable" {
 test "an unread eviction detaches only the lagging tab" {
     provide { Access.Local, std.sys.Clock.Fixed } {
         let hub = Hub.new(Limits { capacity: 2, max_payload_bytes: 8 })?
-        let feed = hub.open<str>(1, 7)?
+        let feed = hub.open<str>(1, 7, .Ordered)?
         let slow = hub.join(1, feed)?
         let _ = hub.publish(1, feed, "before")?
         let fast = hub.join(1, feed)?

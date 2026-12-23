@@ -17,8 +17,8 @@ priv layer Access.Revoked: Access {
 
 test "access is checked before looking up channels or disclosing history" {
     let hub = Hub.new(Limits { capacity: 3, max_payload_bytes: 32 })?
-    let a = hub.open<str>(10, 7)?
-    let b = hub.open<str>(20, 8)?
+    let a = hub.open<str>(10, 7, .Ordered)?
+    let b = hub.open<str>(20, 8, .Ordered)?
     provide { Access.Team, std.sys.Clock.Fixed } {
         assert (try hub.publish(1, a, "bad")) is .Err(.Denied)
         assert (try hub.join(9, a)) is .Err(.Denied)
@@ -39,7 +39,7 @@ test "access is checked before looking up channels or disclosing history" {
 
 test "revocation discards two tabs and an old cursor grants no access" {
     let hub = Hub.new(Limits { capacity: 3, max_payload_bytes: 32 })?
-    let log = hub.open<str>(10, 7)?
+    let log = hub.open<str>(10, 7, .Ordered)?
     provide { Access.Team, std.sys.Clock.Fixed } {
         let start = hub.snapshot_cursor(1, log)?
         let first = hub.join(1, log)?
@@ -80,7 +80,7 @@ priv layer Access.LiveOnly: Access {
 
 test "poll rechecks access before releasing pending live or replay data" {
     let hub = Hub.new(Limits { capacity: 3, max_payload_bytes: 32 })?
-    let log = hub.open<str>(10, 7)?
+    let log = hub.open<str>(10, 7, .Ordered)?
     provide { Access.Team, std.sys.Clock.Fixed } {
         let start = hub.snapshot_cursor(1, log)?
         let live = hub.join(1, log)?
@@ -103,8 +103,8 @@ test "topic and subscription limits release on close and retirement" {
     let hub = Hub.new(Limits {
         capacity: 2, max_payload_bytes: 32, max_topics: 1, max_subscriptions: 2, max_per_viewer: 1,
     })?
-    let log = hub.open<str>(10, 7)?
-    assert (try hub.open<str>(20, 8)) is .Err(.TopicLimit)
+    let log = hub.open<str>(10, 7, .Ordered)?
+    assert (try hub.open<str>(20, 8, .Ordered)) is .Err(.TopicLimit)
     provide { Access.Team, std.sys.Clock.Fixed } {
         let first = hub.join(1, log)?
         assert (try hub.join(1, log)) is .Err(.SubscriptionLimit)
@@ -113,7 +113,7 @@ test "topic and subscription limits release on close and retirement" {
         let _ = hub.join(1, log)?
         assert hub.subscriptions() == 2
         hub.retire(log)
-        let _ = hub.open<str>(20, 8)?
+        let _ = hub.open<str>(20, 8, .Ordered)?
         assert hub.subscriptions() == 0
     }
 }
@@ -122,7 +122,7 @@ test "per-viewer and shared pending-byte limits reject entire replays" {
     let hub = Hub.new(Limits {
         capacity: 4, max_payload_bytes: 8, max_viewer_bytes: 6, max_pending_bytes: 9,
     })?
-    let log = hub.open<str>(10, 7)?
+    let log = hub.open<str>(10, 7, .Ordered)?
     provide { Access.Team, std.sys.Clock.Fixed } {
         let zero = hub.snapshot_cursor(1, log)?
         let one = hub.publish(9, log, "A")?
@@ -145,7 +145,7 @@ test "per-viewer and shared pending-byte limits reject entire replays" {
 
 test "history expires at the age limit without resetting revisions" {
     let hub = Hub.new(Limits { capacity: 2, max_payload_bytes: 32, max_age_ns: 10 })?
-    let log = hub.open<str>(10, 7)?
+    let log = hub.open<str>(10, 7, .Ordered)?
     provide { Access.Team, std.sys.Clock.Test } {
         let zero = hub.snapshot_cursor(1, log)?
         let tab = hub.join(1, log)?
@@ -177,7 +177,7 @@ test "the hub subscription cap applies even to a new principal" {
     assert (try Hub.new(Limits { max_age_ns: 0, ..limits })) is .Err(.InvalidLimits)
     assert (try Hub.new(Limits { max_viewer_bytes: 0, ..limits })) is .Err(.InvalidLimits)
     let hub = Hub.new(limits)?
-    let log = hub.open<str>(10, 7)?
+    let log = hub.open<str>(10, 7, .Ordered)?
     provide { Access.Team, std.sys.Clock.Fixed } {
         let tab = hub.join(1, log)?
         assert (try hub.join(2, log)) is .Err(.SubscriptionLimit)
@@ -190,7 +190,7 @@ test "the hub subscription cap applies even to a new principal" {
 test "pending-byte accounting charges both tabs and releases a detached tab" {
     let limits = Limits { capacity: 4, max_payload_bytes: 8, max_viewer_bytes: 6 }
     let hub = Hub.new(limits)?
-    let log = hub.open<str>(10, 7)?
+    let log = hub.open<str>(10, 7, .Ordered)?
     provide { Access.Team, std.sys.Clock.Fixed } {
         let idle = hub.join(1, log)?
         let active = hub.join(1, log)?

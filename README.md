@@ -62,11 +62,26 @@ Standalone `History` is a storage primitive. Authorize the viewer before recover
 
 ## Deliver typed events locally
 
-The [two-tab example](examples/reconnect/delivery_tests.blood) opens a log and a progress feed on one `Hub`. The app chooses a channel and a fresh, strictly increasing nonzero stream ID at `open<T>`. Keep these handles local to their originating hub, and never reuse a generation across restarts. Each publish takes a typed feed and a value implementing `std.Json`. The size limit counts encoded JSON bytes.
+The [two-tab example](examples/reconnect/delivery_tests.blood) opens a log and a progress feed on one `Hub`. The app chooses a channel, a fresh strictly increasing nonzero stream ID and a delivery policy at `open<T>`. Keep handles local to their originating hub, and never reuse a generation across restarts. Each publish takes a typed feed and a value implementing `std.Json`.
 
-Give one owner exclusive access to the hub. `join` starts at the current head. Each subscription tracks its own unread suffix in shared history. A successful publish confirms append. `poll` takes one event or returns `None` if caught up. Keep the last applied cursor on the client.
+| Policy | Use for | When a viewer falls behind |
+| --- | --- | --- |
+| `.Ordered` | Log lines and incremental changes | Deliver every unseen revision in order or detach the tab if the complete suffix is unavailable. |
+| `.Latest` | Self-contained values such as build progress | Keep only the newest value. A viewer can skip intermediate revisions within the same generation. |
 
-`close` is idempotent and removes just one subscription. Evicting unread data detaches that reader, so its next poll fails with `Closed`. The last close releases all reader state. History expires by age and count. Call `retire` to drop the entire generation and free its topic slot.
+Give one owner exclusive access to the hub. `join` starts at the current head for either policy. A successful publish confirms append. `poll` takes one event or returns `None` if caught up. Keep the last applied cursor on the client. A disconnect can leave the sender unsure what arrived, so the client must tolerate duplicates.
+
+### Recover without losing live events
+
+The [reconnect example](examples/reconnect/resume_tests.blood) resumes at 40 while the head is 47. Revision 48 arrives before the first poll. The viewer receives 41 through 48 in order.
+
+1. Pass the last applied cursor to `resume`. The hub captures the head and registers the tab in one operation. An ordered tab reads the full retained suffix before later publications. If the suffix cannot fit, `PendingLimit` leaves no partial subscription.
+2. On first load or `SnapshotRequired`, capture the application state and `snapshot_cursor` together under the same owner. Release the owner before sending or applying the snapshot.
+3. Resume from that exact cursor. If the suffix expired during transfer, obtain another snapshot. A foreign generation or future revision also requires a fresh snapshot.
+
+The hub stores pending work as positions in shared history. It preserves other feeds' reservations and allocates new bytes to caught-up tabs on the publishing feed first. Evicting unread ordered data, expiring an unread value or exceeding a pending-byte budget detaches that tab. Its next poll fails with `Closed` even if the publisher never sends another event. Stop delivery and reconnect from the last applied cursor.
+
+`close` removes one subscription and is safe to repeat. The last close releases all reader state. History expires by age and count. Call `retire` to drop the entire generation and free its topic slot.
 
 ### Access and limits
 
@@ -75,7 +90,7 @@ Supply a `realtime.Access` layer and `std.sys.Clock` to the hub operations. Pass
 - `join` requires `Join`. Resuming from a cursor requires both `Join` and `Replay`. Capturing a snapshot cursor requires `Snapshot`. Publishing requires `Publish`. A denied request fails with `Denied` before the hub looks up the feed.
 - `poll` checks the principal and current read permissions. When a viewer loses access, update the policy and call `revoke(principal, feed)` under the same owner to detach every affected tab immediately. Already delivered values remain with their recipients.
 - [Limits](src/access.blood) bound active topics, subscriptions globally and per viewer, retained entries per feed, payload bytes, maximum age and outstanding bytes. All limits must be positive. `pending_bytes()` charges encoded JSON once per waiting tab even though history holds one copy. Size checks happen after encoding, so cap untrusted inputs before decoding or constructing an event.
-- A full hub rejects registrations with `TopicLimit`, `SubscriptionLimit` or `PendingLimit`. If a live delivery would exceed a byte budget, the hub detaches the affected tab. A successful publish still means the event entered history.
+- Opening a feed at capacity returns `TopicLimit`. Registering too many tabs returns `SubscriptionLimit`.
 - The hub expires payloads at `max_age_ns` using monotonic time on join, resume, publish and poll. Call `expire()` on idle ticks to release old data without traffic. Expiry preserves the revision counter.
 
 ## Development
