@@ -1,0 +1,50 @@
+/// Application policy and resource budgets for the local hub.
+namespace realtime
+
+/// Operations authorized independently for a principal and channel.
+@derive(Copy, Eq, Show)
+pub enum Action {
+    Join,
+    Replay,
+    Snapshot,
+    Publish,
+}
+
+/// Supply a policy for authenticated server-side principal IDs.
+pub service Access {
+    fn allows(principal: u64, channel: u64, action: Action) -> bool
+}
+
+priv fn authorize(principal: u64, channel: u64, action: Action) needs { Access } fails { Error } {
+    if !Access.allows(principal, channel, action) { fail .Denied }
+}
+
+/// Per-feed history capacity and lifetime, plus hub and viewer budgets.
+@derive(Copy)
+pub struct Limits {
+    pub capacity: u64,
+    pub max_payload_bytes: u64,
+    pub max_age_ns: u64 = 60_000_000_000,
+    pub max_topics: u64 = 64,
+    pub max_subscriptions: u64 = 256,
+    pub max_per_viewer: u64 = 8,
+    pub max_pending_bytes: u64 = 16_777_216,
+    pub max_viewer_bytes: u64 = 1_048_576,
+}
+
+/// Recoverable failures from history and delivery operations.
+@derive(Copy, Eq, Show)
+pub enum Error {
+    InvalidLimits,
+    PayloadTooLarge,
+    Exhausted,
+    DuplicateChannel,
+    InvalidStream,
+    Closed,
+    InvalidPayload,
+    Denied,
+    TopicLimit,
+    SubscriptionLimit,
+    PendingLimit,
+    SnapshotRequired,
+}

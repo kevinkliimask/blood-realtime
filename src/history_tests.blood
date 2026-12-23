@@ -35,6 +35,7 @@ test "limits and UTF-8 bytes are checked before changing the history" {
 test "the last revision replays once and cannot wrap" {
     let h = History.new(7, 1, 10)?
     h.head = std.u64.MAX - 1
+    h.floor = h.head
     let seen = Cursor { stream: 7, revision: h.head }
     let last = h.publish("last")?
     assert (try h.publish("wrap")) is .Err(.Exhausted)

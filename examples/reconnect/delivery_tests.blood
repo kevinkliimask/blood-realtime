@@ -10,35 +10,45 @@ priv struct Progress {
     pub percent: u64,
 }
 
+// Only the worker publishes. The app supplies authenticated principal IDs.
+priv layer Access.Build: realtime.Access {
+    fn allows(principal: u64, channel: u64, action: realtime.Action) -> bool {
+        if action == realtime.Action.Publish { return principal == 9 }
+        (principal == 1 && channel == 10) || (principal == 2 && channel == 20)
+    }
+}
+
 test "two log tabs receive the same line and a progress viewer stays isolated" {
-    let hub = realtime.Hub.new(3, 128)?
-    let log = hub.open<Line>(10, 7)?
-    let progress = hub.open<Progress>(20, 8)?
-    let first = hub.join(log)?
-    let second = hub.join(log)?
-    let other = hub.join(progress)?
+    provide { Access.Build, std.sys.Clock.Fixed } {
+        let hub = realtime.Hub.new(realtime.Limits { capacity: 3, max_payload_bytes: 128 })?
+        let log = hub.open<Line>(10, 7)?
+        let progress = hub.open<Progress>(20, 8)?
+        let first = hub.join(1, log)?
+        let second = hub.join(1, log)?
+        let other = hub.join(2, progress)?
 
-    let start = hub.publish(log, Line { text: "building" })?
-    assert start == realtime.Cursor { stream: 7, revision: 1 }
-    let .Some(a) = hub.poll(first)? else { fail NotFound {} }
-    let .Some(b) = hub.poll(second)? else { fail NotFound {} }
-    assert a.cursor == start && b.cursor == start
-    assert a.value.text == "building" && b.value.text == "building"
-    assert hub.poll(other)?.is_none()
+        let start = hub.publish(9, log, Line { text: "building" })?
+        assert start == realtime.Cursor { stream: 7, revision: 1 }
+        let .Some(a) = hub.poll(1, first)? else { fail NotFound {} }
+        let .Some(b) = hub.poll(1, second)? else { fail NotFound {} }
+        assert a.cursor == start && b.cursor == start
+        assert a.value.text == "building" && b.value.text == "building"
+        assert hub.poll(2, other)?.is_none()
 
-    let _ = hub.publish(log, Line { text: "done" })?
-    hub.close(first)
-    hub.close(first)
-    assert (try hub.poll(first)) is .Err(.Closed)
-    let .Some(done) = hub.poll(second)? else { fail NotFound {} }
-    assert done.value.text == "done" && done.cursor.revision == 2
+        let _ = hub.publish(9, log, Line { text: "done" })?
+        hub.close(first)
+        hub.close(first)
+        assert (try hub.poll(1, first)) is .Err(.Closed)
+        let .Some(done) = hub.poll(1, second)? else { fail NotFound {} }
+        assert done.value.text == "done" && done.cursor.revision == 2
 
-    let _ = hub.publish(progress, Progress { percent: 75 })?
-    let .Some(update) = hub.poll(other)? else { fail NotFound {} }
-    assert update.value.percent == 75
-    assert update.cursor == realtime.Cursor { stream: 8, revision: 1 }
-    assert hub.poll(second)?.is_none()
-    hub.close(second)
-    hub.close(other)
-    assert hub.subscriptions() == 0
+        let _ = hub.publish(9, progress, Progress { percent: 75 })?
+        let .Some(update) = hub.poll(2, other)? else { fail NotFound {} }
+        assert update.value.percent == 75
+        assert update.cursor == realtime.Cursor { stream: 8, revision: 1 }
+        assert hub.poll(1, second)?.is_none()
+        hub.close(second)
+        hub.close(other)
+        assert hub.subscriptions() == 0
+    }
 }

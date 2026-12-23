@@ -1,15 +1,9 @@
 /// Bounded, in-memory history for one stream generation.
 namespace realtime
 
-@derive(Copy, Eq, Show)
-pub enum Error {
-    InvalidLimits,
-    PayloadTooLarge,
-    Exhausted,
-    DuplicateChannel,
-    InvalidStream,
-    Closed,
-    InvalidPayload,
+priv struct Entry {
+    priv payload: str,
+    priv stored_ns: u64,
 }
 
 /// Each slot owns one encoded payload. Revisions are implicit in the ring.
@@ -18,35 +12,42 @@ pub struct History {
     priv capacity: u64,
     priv max_payload_bytes: u64,
     priv head: u64,
-    priv entries: Vec<str>,
+    priv floor: u64,
+    priv entries: Vec<Entry>,
 }
 
 /// Allocate slots on demand. Both slot storage and the maximum retained
 /// payload size must fit their byte counters.
 pub fn History.new(stream: u64, capacity: u64, max_payload_bytes: u64) -> History fails { Error } {
     validate_history(capacity, max_payload_bytes)?
-    History { stream, capacity, max_payload_bytes, head: 0, entries: [] }
+    History { stream, capacity, max_payload_bytes, head: 0, floor: 0, entries: [] }
 }
 
 priv fn validate_history(capacity: u64, max_payload_bytes: u64) fails { Error } {
-    if capacity == 0 || max_payload_bytes == 0 || capacity > std.u64.MAX / std.mem.size_of<str>()
+    if capacity == 0 || max_payload_bytes == 0 || capacity > std.u64.MAX / std.mem.size_of<Entry>()
         || capacity > std.u64.MAX / max_payload_bytes {
         fail .InvalidLimits
     }
 }
 
 pub fn History.window(h: History) -> Window {
-    Window { stream: h.stream, floor: h.head - h.entries.len(), head: h.head }
+    Window { stream: h.stream, floor: h.floor, head: h.head }
 }
 
 /// Copy the payload only after validation. On exhaustion, start a new stream.
 pub fn History.publish(mut h: History, payload: str) -> Cursor fails { Error } {
+    append(mut h, payload, 0)?
+}
+
+priv fn append(mut h: History, payload: str, now: u64) -> Cursor fails { Error } {
     if payload.len() > h.max_payload_bytes { fail .PayloadTooLarge }
     if h.head == std.u64.MAX { fail .Exhausted }
+    let entry = Entry { payload: payload.clone(), stored_ns: now }
     if h.entries.len() < h.capacity {
-        h.entries.push(payload.clone())
+        h.entries.push(move entry)
     } else {
-        h.entries[h.head % h.capacity] = payload.clone()
+        h.entries[h.head % h.capacity] = move entry
+        if h.head - h.floor == h.capacity { h.floor += 1 }
     }
     h.head += 1
     Cursor { stream: h.stream, revision: h.head }
@@ -66,5 +67,16 @@ pub fn History.replay(h: History, cursor: Option<Cursor>, visit: (Cursor, view s
 
 // The caller has established that offset + 1 is in the retained window.
 priv fn payload_at(h: History, offset: u64) -> view str from { h } {
-    h.entries[offset % h.capacity]
+    h.entries[offset % h.capacity].payload
+}
+
+// Keep the head across expiry. Free the retained bytes, including on idle feeds.
+priv fn expire_history(mut h: History, now: u64, max_age_ns: u64) {
+    while h.floor < h.head {
+        let slot = h.floor % h.capacity
+        let stored = h.entries[slot].stored_ns
+        if now < stored || now - stored < max_age_ns { break }
+        h.entries[slot].payload = ""
+        h.floor += 1
+    }
 }

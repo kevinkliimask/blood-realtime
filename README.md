@@ -6,7 +6,7 @@ An experimental library for resuming live event streams in [Blood](https://blood
 
 A build log disconnects at revision 40. When it reconnects, the build has reached 47. Can the server send just the missing lines, or does the viewer need fresh state?
 
-The library keeps a bounded history in memory with no dependencies or host capabilities. It is pre-release. It supports typed local subscriptions. It does not serve HTTP.
+This pre-release library keeps bounded history and delivers typed events in memory. The application supplies access policy and a clock. The package has no external dependencies or HTTP server.
 
 ## Get started
 
@@ -58,7 +58,7 @@ For the build log above, a `Window` with floor 40 and head 47 gives these decisi
 | 47 | `Live` | Wait for the next event. |
 | 39, 48, a different stream or no cursor | `Snapshot` | Replace local state with a snapshot and its matching cursor. |
 
-Authorize the viewer before recovery. A cursor only describes progress. Read the history bounds consistently and keep new publications ordered behind the replay. A gap inside the reported window invalidates it.
+Standalone `History` is a storage primitive. Authorize the viewer before recovery. A cursor only describes progress. Read the history bounds consistently and keep new publications ordered behind the replay. A gap inside the reported window invalidates it.
 
 ## Deliver typed events locally
 
@@ -66,7 +66,17 @@ The [two-tab example](examples/reconnect/delivery_tests.blood) opens a log and a
 
 Give one owner exclusive access to the hub. `join` starts at the current head. Each subscription tracks its own unread suffix in shared history. A successful publish confirms append. `poll` takes one event or returns `None` if caught up. Keep the last applied cursor on the client.
 
-`close` is idempotent and removes just one subscription. Evicting unread data detaches that reader, so its next poll fails with `Closed`. The last close releases all reader state. The bounded history stays available until the application calls `retire`, which drops the entire generation.
+`close` is idempotent and removes just one subscription. Evicting unread data detaches that reader, so its next poll fails with `Closed`. The last close releases all reader state. History expires by age and count. Call `retire` to drop the entire generation and free its topic slot.
+
+### Access and limits
+
+Supply a `realtime.Access` layer and `std.sys.Clock` to the hub operations. Pass the authenticated principal from your application. Keep hub management operations such as opening feeds and revoking access on the server. The [example policy](examples/reconnect/delivery_tests.blood) separates a publish-only worker from viewers of two channels.
+
+- `join` requires `Join`. Resuming from a cursor requires both `Join` and `Replay`. Capturing a snapshot cursor requires `Snapshot`. Publishing requires `Publish`. A denied request fails with `Denied` before the hub looks up the feed.
+- `poll` checks the principal and current read permissions. When a viewer loses access, update the policy and call `revoke(principal, feed)` under the same owner to detach every affected tab immediately. Already delivered values remain with their recipients.
+- [Limits](src/access.blood) bound active topics, subscriptions globally and per viewer, retained entries per feed, payload bytes, maximum age and outstanding bytes. All limits must be positive. `pending_bytes()` charges encoded JSON once per waiting tab even though history holds one copy. Size checks happen after encoding, so cap untrusted inputs before decoding or constructing an event.
+- A full hub rejects registrations with `TopicLimit`, `SubscriptionLimit` or `PendingLimit`. If a live delivery would exceed a byte budget, the hub detaches the affected tab. A successful publish still means the event entered history.
+- The hub expires payloads at `max_age_ns` using monotonic time on join, resume, publish and poll. Call `expire()` on idle ticks to release old data without traffic. Expiry preserves the revision counter.
 
 ## Development
 

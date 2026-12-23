@@ -26,3 +26,9 @@ EditorConfig sets LF, final newlines and four spaces in Blood. `make style` chec
 Keep the diff focused on one observable outcome. Explain how to reproduce it and report the exact verification commands. Include before and after measurements for performance claims. Flag any change to ordering, access checks or the public API. Leave local plans, logs, traces and toolchains out of Git.
 
 Use Conventional Commits, for example `fix: recover from the last evicted revision`. The API is experimental. Remove obsolete paths and update callers in the same change.
+
+## Follow-up for indexed mutation in Blood
+
+Refactor the tab filtering in [hub.blood](src/hub.blood) when the pinned compiler supports it. Blood 0.0.19 refuses `v.tabs.retain { ... }` inside `for v in mut h.viewers` during block expansion ([issue 366](https://github.com/anomalyco/blood/issues/366)). The helper gives `retain` a local receiver.
+
+On a toolchain upgrade, try the direct call and remove `retain_tabs` when it passes. Check `enqueue_viewer` separately. [Upstream fix 577](https://github.com/anomalyco/blood/pull/577) covers ordinary predicates, while updates to captured byte counters still require expansion. Only fold that loop back into `enqueue` once the counter updates compile and the pending-byte tests pass. Run `make extended` to verify both paths.

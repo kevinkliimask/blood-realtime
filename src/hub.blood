@@ -12,9 +12,11 @@ pub struct Feed<T> {
 @derive(Copy)
 pub struct Subscription<T> {
     priv feed: Feed<T>,
+    priv principal: u64,
     priv id: u64,
 }
 
+/// One owned application value with its assigned stream position.
 @derive(Copy)
 pub struct Event<T> {
     pub cursor: Cursor,
@@ -31,29 +33,42 @@ priv struct Topic {
 priv struct Reader {
     priv id: u64,
     priv seen: Cursor,
+    priv pending: u64,
+    priv replay_through: u64,
 }
 
+priv struct Viewer {
+    priv principal: u64,
+    priv tabs: Vec<Reader>,
+}
+
+/// One application-owned set of feeds, viewers and pending deliveries.
 pub struct Hub {
-    priv capacity: u64,
-    priv max_payload_bytes: u64,
+    priv limits: Limits,
     priv last_stream: u64,
     priv last_id: u64,
     priv topics: Vec<Topic>,
-    priv readers: Vec<Reader>,
+    priv viewers: Vec<Viewer>,
 }
 
-pub fn Hub.new(capacity: u64, max_payload_bytes: u64) -> Hub fails { Error } {
-    validate_history(capacity, max_payload_bytes)?
-    Hub { capacity, max_payload_bytes, last_stream: 0, last_id: 0, topics: [], readers: [] }
+/// Reject zero or unrepresentable history limits before accepting feeds.
+pub fn Hub.new(limits: Limits) -> Hub fails { Error } {
+    validate_history(limits.capacity, limits.max_payload_bytes)?
+    if limits.max_age_ns == 0 || limits.max_topics == 0 || limits.max_subscriptions == 0
+        || limits.max_per_viewer == 0 || limits.max_pending_bytes == 0 || limits.max_viewer_bytes == 0 {
+        fail .InvalidLimits
+    }
+    Hub { limits, last_stream: 0, last_id: 0, topics: [], viewers: [] }
 }
 
 /// Use increasing, nonzero stream IDs. A retired generation cannot be reopened.
 pub fn Hub.open<T: std.Json>(mut h: Hub, channel: u64, stream: u64) -> Feed<T> fails { Error } {
     if stream <= h.last_stream { fail .InvalidStream }
+    if h.topics.len() >= h.limits.max_topics { fail .TopicLimit }
     for topic in h.topics {
         if topic.channel == channel { fail .DuplicateChannel }
     }
-    let history = History.new(stream, h.capacity, h.max_payload_bytes)?
+    let history = History.new(stream, h.limits.capacity, h.limits.max_payload_bytes)?
     h.topics.push(Topic { channel, history })
     h.last_stream = stream
     Feed<T> { channel, stream }
@@ -67,48 +82,215 @@ priv fn topic_index<T>(h: Hub, feed: Feed<T>) -> u64 fails { Error } {
     fail .Closed
 }
 
+/// Number of active tabs, including tabs with no pending events.
+pub fn Hub.subscriptions(h: Hub) -> u64 {
+    let count = 0u64
+    for v in h.viewers { count += v.tabs.len() }
+    count
+}
+
+priv fn viewer_bytes(v: Viewer) -> u64 {
+    let bytes = 0u64
+    for tab in v.tabs { bytes += tab.pending }
+    bytes
+}
+
+/// Logical outstanding JSON bytes, counted once for each waiting tab.
+pub fn Hub.pending_bytes(h: Hub) -> u64 {
+    let bytes = 0u64
+    for v in h.viewers { bytes += viewer_bytes(v) }
+    bytes
+}
+
+priv fn remove_empty(mut h: Hub) {
+    h.viewers.retain { v => !v.tabs.is_empty() }
+}
+
+// TODO(anomalyco/blood#366): Refactor these calls to v.tabs.retain in the
+// viewer loops once the pinned compiler supports indexed mut receivers.
+// Check enqueue_viewer's captured counters separately. See CONTRIBUTING.md.
+priv fn retain_tabs(mut v: Viewer, keep: Reader -> bool) {
+    v.tabs.retain(keep)
+}
+
 /// Retire the feed and all of its subscriptions together.
 pub fn Hub.retire<T>(mut h: Hub, feed: Feed<T>) {
-    h.readers.retain { r => r.seen.stream != feed.stream }
+    for v in mut h.viewers {
+        retain_tabs(mut v) { r => r.seen.stream != feed.stream }
+    }
+    remove_empty(mut h)
     h.topics.retain { t => t.history.window().stream != feed.stream }
 }
 
-/// Subscribe to new events from the current head.
-pub fn Hub.join<T>(mut h: Hub, feed: Feed<T>) -> Subscription<T> fails { Error } {
-    let i = topic_index(h, feed)?
-    if h.last_id == std.u64.MAX { fail .Exhausted }
-    let seen = Cursor { stream: feed.stream, revision: h.topics[i].history.window().head }
-    h.last_id += 1
-    h.readers.push(Reader { id: h.last_id, seen })
-    Subscription<T> { feed, id: h.last_id }
+/// Invalidate all tabs for this viewer and feed when changing application policy.
+pub fn Hub.revoke<T>(mut h: Hub, principal: u64, feed: Feed<T>) {
+    for v in mut h.viewers {
+        if v.principal == principal {
+            retain_tabs(mut v) { r => r.seen.stream != feed.stream }
+        }
+    }
+    remove_empty(mut h)
 }
 
-pub fn Hub.subscriptions(h: Hub) -> u64 { h.readers.len() }
-
-/// Closing a tab drops only that tab's pending work. History survives until retirement.
+/// Drop one tab and its pending work. Repeated closes have no effect.
 pub fn Hub.close<T>(mut h: Hub, sub: Subscription<T>) {
-    h.readers.retain { r => r.id != sub.id || r.seen.stream != sub.feed.stream }
+    for v in mut h.viewers {
+        if v.principal == sub.principal {
+            retain_tabs(mut v) { r => r.id != sub.id || r.seen.stream != sub.feed.stream }
+        }
+    }
+    remove_empty(mut h)
+}
+
+priv fn detach_behind(mut h: Hub, window: Window) {
+    for v in mut h.viewers {
+        retain_tabs(mut v) { r => r.seen.stream != window.stream || r.seen.revision >= window.floor }
+    }
+    remove_empty(mut h)
+}
+
+priv fn expire_at(mut h: Hub, now: u64) {
+    let age = h.limits.max_age_ns
+    for i in 0u64..h.topics.len() {
+        let before = h.topics[i].history.window()
+        expire_history(mut h.topics[i].history, now, age)
+        let after = h.topics[i].history.window()
+        if after.floor != before.floor { detach_behind(mut h, after) }
+    }
+}
+
+/// Call on idle ticks to free expired payloads even when nobody reads or writes.
+pub fn Hub.expire(mut h: Hub) needs { std.sys.Clock } {
+    expire_at(mut h, std.sys.Clock.now())
+}
+
+/// Capture this alongside the corresponding application state under one owner.
+pub fn Hub.snapshot_cursor<T>(h: Hub, principal: u64, feed: Feed<T>) -> Cursor
+    needs { Access } fails { Error } {
+    authorize(principal, feed.channel, .Snapshot)?
+    let i = topic_index(h, feed)?
+    Cursor { stream: feed.stream, revision: h.topics[i].history.window().head }
+}
+
+/// Subscribe only to new events from the current head.
+pub fn Hub.join<T>(mut h: Hub, principal: u64, feed: Feed<T>) -> Subscription<T>
+    needs { Access, std.sys.Clock } fails { Error } {
+    authorize(principal, feed.channel, .Join)?
+    let i = topic_index(h, feed)?
+    h.expire()
+    let seen = Cursor { stream: feed.stream, revision: h.topics[i].history.window().head }
+    register(mut h, principal, feed, seen, 0, 0)?
+}
+
+/// Register the entire suffix or leave the viewer unsubscribed.
+pub fn Hub.resume<T>(mut h: Hub, principal: u64, feed: Feed<T>, seen: Cursor) -> Subscription<T>
+    needs { Access, std.sys.Clock } fails { Error } {
+    authorize(principal, feed.channel, .Join)?
+    authorize(principal, feed.channel, .Replay)?
+    let i = topic_index(h, feed)?
+    h.expire()
+    let bytes = 0u64
+    let result = h.topics[i].history.replay(.Some(seen)) { _, payload => bytes += payload.len() }
+    if result is .Snapshot { fail .SnapshotRequired }
+    let head = h.topics[i].history.window().head
+    register(mut h, principal, feed, seen, bytes, head)?
+}
+
+priv fn register<T>(mut h: Hub, principal: u64, feed: Feed<T>, seen: Cursor, pending: u64,
+    replay_through: u64) -> Subscription<T> fails { Error } {
+    if h.last_id == std.u64.MAX { fail .Exhausted }
+    if h.subscriptions() >= h.limits.max_subscriptions { fail .SubscriptionLimit }
+    let index = h.viewers.find_index { v => v.principal == principal }
+    let used = 0u64
+    if index is .Some(i) {
+        if h.viewers[i].tabs.len() >= h.limits.max_per_viewer { fail .SubscriptionLimit }
+        used = viewer_bytes(h.viewers[i])
+    }
+    if pending > h.limits.max_pending_bytes - h.pending_bytes()
+        || pending > h.limits.max_viewer_bytes - used { fail .PendingLimit }
+    h.last_id += 1
+    let tab = Reader { id: h.last_id, seen, pending, replay_through }
+    if index is .Some(i) {
+        h.viewers[i].tabs.push(tab)
+    } else {
+        h.viewers.push(Viewer { principal, tabs: [tab] })
+    }
+    Subscription<T> { feed, principal, id: h.last_id }
 }
 
 /// A returned cursor confirms append, never receipt by a subscriber.
-pub fn Hub.publish<T: std.Json>(mut h: Hub, feed: Feed<T>, value: T) -> Cursor fails { Error } {
+pub fn Hub.publish<T: std.Json>(mut h: Hub, principal: u64, feed: Feed<T>, value: T) -> Cursor
+    needs { Access, std.sys.Clock } fails { Error } {
+    authorize(principal, feed.channel, .Publish)?
     let i = topic_index(h, feed)?
-    let cursor = h.topics[i].history.publish(std.json.encode(value))?
-    let floor = h.topics[i].history.window().floor
-    h.readers.retain { r => r.seen.stream != feed.stream || r.seen.revision >= floor }
+    let payload = std.json.encode(value)
+    let now = std.sys.Clock.now()
+    expire_at(mut h, now)
+    let cursor = append(mut h.topics[i].history, payload, now)?
+    let window = h.topics[i].history.window()
+    detach_behind(mut h, window)
+    enqueue(mut h, feed.stream, payload.len())
     cursor
 }
 
+// Charge each tab before extending its unread suffix. A rejected tab is
+// detached, so even the final missed event is observable on its next poll.
+priv fn enqueue(mut h: Hub, stream: u64, bytes: u64) {
+    let total = h.pending_bytes()
+    let limits = h.limits
+    for v in mut h.viewers {
+        total = enqueue_viewer(mut v, stream, bytes, limits, total)
+    }
+    remove_empty(mut h)
+}
+
+priv fn enqueue_viewer(mut v: Viewer, stream: u64, bytes: u64, limits: Limits, pending: u64) -> u64 {
+    let total = pending
+    let used = viewer_bytes(v)
+    v.tabs.retain { tab =>
+        if tab.seen.stream != stream {
+            true
+        } else if bytes > limits.max_pending_bytes - total || bytes > limits.max_viewer_bytes - used {
+            total -= tab.pending
+            used -= tab.pending
+            false
+        } else {
+            total += bytes
+            used += bytes
+            true
+        }
+    }
+    for tab in mut v.tabs {
+        if tab.seen.stream == stream { tab.pending += bytes }
+    }
+    total
+}
+
 /// Return one owned event. Closed means the caller must stop or reconnect.
-pub fn Hub.poll<T: std.Json>(mut h: Hub, sub: Subscription<T>) -> Option<Event<T>> fails { Error } {
-    let i = topic_index(h, sub.feed)?
-    let index = h.readers.find_index { r => r.id == sub.id && r.seen.stream == sub.feed.stream }
+pub fn Hub.poll<T: std.Json>(mut h: Hub, principal: u64, sub: Subscription<T>) -> Option<Event<T>>
+    needs { Access, std.sys.Clock } fails { Error } {
+    if principal != sub.principal { fail .Denied }
+    if !Access.allows(principal, sub.feed.channel, .Join) {
+        h.revoke(principal, sub.feed)
+        fail .Denied
+    }
+    h.expire()
+    let viewer = h.viewers.find_index { v => v.principal == principal }
+    let .Some(v) = viewer else { fail .Closed }
+    let index = h.viewers[v].tabs.find_index { r => r.id == sub.id && r.seen.stream == sub.feed.stream }
     let .Some(j) = index else { fail .Closed }
-    let seen = h.readers[j].seen
+    let tab = h.viewers[v].tabs[j]
+    let seen = tab.seen
+    if seen.revision < tab.replay_through && !Access.allows(principal, sub.feed.channel, .Replay) {
+        h.close(sub)
+        fail .Denied
+    }
+    let i = topic_index(h, sub.feed)?
     if seen.revision == h.topics[i].history.window().head { return .None }
     let payload = payload_at(h.topics[i].history, seen.revision)
     let value = std.json.decode<T>(payload) catch { std.json.Bad { .. } => fail .InvalidPayload }
     let cursor = Cursor { stream: seen.stream, revision: seen.revision + 1 }
-    h.readers[j].seen = cursor
+    h.viewers[v].tabs[j].pending -= payload.len()
+    h.viewers[v].tabs[j].seen = cursor
     .Some(Event<T> { cursor, value })
 }
