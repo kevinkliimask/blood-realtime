@@ -35,4 +35,7 @@ if [ ! -e .agents/skills/blood ]; then
     ln -s ../../.tools/share/skill .agents/skills/blood
 fi
 .tools/blood --version
+# Blood 0.0.19 skips downloads under --frozen. Fill an empty cache from
+# package.lock before verifying the graph without network access.
+.tools/blood pkg fetch
 .tools/blood pkg fetch --frozen

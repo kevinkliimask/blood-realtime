@@ -29,6 +29,16 @@ Blood can reuse a previous test result. Read the selected, executed and cached c
 
 For regressions, demonstrate the failure before fixing it. Prefer extending a focused test over adding another copy of a scenario. Keep subscriber state and delivered IDs in assertions. Mock call counts rarely prove correctness.
 
+## Verify setup
+
+For changes to setup, start with a clean checkout and an empty Blood package cache. A new checkout can still reuse a cache under your home directory. Blood 0.0.19 uses `pkg fetch` to download the revisions in `package.lock`. The subsequent `pkg fetch --frozen` checks the cached graph without downloading anything. Run `make setup` twice, then `git diff --exit-code -- package.lock` and `make extended`.
+
+On macOS, if the linker reports an unknown architecture in `libSystem.B.tbd`, check whether Clang and the SDK come from different installations. With full Xcode selected, try its bundled SDK for one run.
+
+```sh
+SDKROOT="$(xcode-select -p)/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk" make extended
+```
+
 ## Replay and cancellation
 
 The extended seed sweep covers cursor decisions, the history ring against a list, and a viewer reconnecting to a running feed. [Delivery tests](src/delivery_tests.blood) also check both join orders under byte pressure and cancel 32 readers at different points in replay. The publisher stops on the overflow event so a later publish cannot hide a missed disconnect. Verify the actual payloads and cursors alongside pending-byte and subscription counts.
