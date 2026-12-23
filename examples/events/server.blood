@@ -1,0 +1,53 @@
+/// One HTTP reactor owns all connections. Never write to a socket under the log lock.
+namespace events
+
+priv struct Batch {
+    priv frames: Vec<http.SseDelivery> = [],
+    priv closed: Vec<http.ConnId> = [],
+}
+
+priv fn drain(mut log: Log) -> Batch needs { realtime.Access, std.sys.Clock } {
+    let batch = Batch {}
+    log.hub.expire()
+    for v in mut log.viewers {
+        if std.mem.take(mut v.first) is .Some(frame) { batch.frames.push(move frame) }
+        for _ in 0u64..WINDOW {
+            let result = try v.stream.next(mut log.hub)
+            match move result {
+                .Ok(.Some(frame)) => batch.frames.push(move frame),
+                .Ok(.None) => break,
+                .Err(_) => { batch.closed.push(v.stream.conn); break },
+            }
+        }
+    }
+    batch
+}
+
+priv fn serve(state: std.sync.Mutex<Log>)
+    needs { http.Exchange, http.SseHub, http.WorkerLane, http.PipeLane, std.sys.Net, std.sys.Poll, std.sys.Clock, realtime.Access }
+    fails { std.sys.IoError, http.RouteConflict } {
+    let router = http.compile_exchange()?
+    let listener = http.listen(PORT)?
+    defer { std.sys.Net.close_quiet(move listener) }
+    std.sys.Net.set_nonblocking(listener, true)?
+    let fd = listener.borrow().raw_fd()
+    let sockets = http.SocketTransport { listener: fd }
+    let session = http.ExchangeSession.new()
+    defer session.close()
+    let reactor = http.Reactor.open(http.Config { max_body: 1024 }, fd, 32)?
+    defer reactor.close_sockets(sockets)
+    defer reactor.release_pipe_lane()
+    let dates = http.DateCache.new()
+    while !reactor.is_drained() {
+        reactor.wait_capped(std.sys.Clock.now() / 1_000_000, 50)?
+        let now = dates.now()
+        reactor.dispatch_exchange_sockets(sockets, router, session, now)?
+        let batch = std.sync.Mutex.with<Log, Batch>(state, |mut log: Log| -> Batch { drain(mut log) })
+        for id in batch.closed { let _ = reactor.close_stream_sockets(sockets, id) }
+        for frame in batch.frames {
+            if !realtime.sse.send(mut reactor, sockets, frame, now.ms) {
+                let _ = reactor.close_stream_sockets(sockets, frame.conn)
+            }
+        }
+    }
+}

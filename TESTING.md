@@ -9,6 +9,7 @@ Test what the subscriber can observe. Keep a test when it catches a plausible re
 | Focus one file | `.tools/blood test src/recovery_tests.blood` |
 | Check the public examples | `.tools/blood test examples/reconnect/` |
 | Exercise the HTTP consumer | `.tools/blood test examples/events/` |
+| Build the loopback HTTP server | `make example` |
 | Mix ordered edits with pointer positions | `.tools/blood test examples/events/presence_tests.blood` |
 | Check SSE framing, limits and recovery | `.tools/blood test sse/stream_tests.blood` |
 | Exercise delivery under pressure | `.tools/blood test src/delivery_tests.blood` |
@@ -36,7 +37,9 @@ These are deterministic in-process tests. They do not measure transport throughp
 
 ## HTTP and browser checks
 
-The [HTTP example](examples/events/events_tests.blood) runs a request through Blood's in-memory HTTP/1.1 handler and polls the resulting reader. The test harness has no socket or close callback, so the example closes that reader explicitly. [SSE tests](sse/stream_tests.blood) check invalid cursors, authorization, expiry, slot reuse, the encoded size boundary and exact wire fields.
+The [HTTP tests](examples/events/events_tests.blood) exercise the same routes and delivery loop as the [runnable server](README.md#run-the-server). They cover ordered replay, a stale cursor, snapshot ordering, denied reads and rejected writes. Blood's in-memory handler uses one placeholder connection ID. Ordinary replies trigger close callbacks, while a streaming GET has no socket to disconnect. The tests explicitly release that reader. [SSE tests](sse/stream_tests.blood) check invalid cursors, authorization, expiry, slot reuse, the encoded size boundary and exact wire fields.
+
+For a socket check, follow the server instructions with two subscribers. Stop one after the first update, then append two lines. Reconnect with the saved ID and compare both streams. Append nine more lines while disconnected and retry the old ID. Expect a single snapshot containing the last eight accepted lines, followed by new updates. Stop and restart the server, then present the previous ID and verify an empty snapshot with a different generation.
 
 For a live host, follow the same ordered feed in two browser profiles. Compare the rendered line numbers and final state against an independent raw stream reader. Deny a third principal even with a valid copied ID. Cut a connection during publication and verify that the browser's automatic retry resumes the retained suffix. Reload and verify a fresh snapshot. Check for idle heartbeat comments, abort the requests and confirm that all reader counts and pending bytes return to zero.
 

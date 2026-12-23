@@ -1,6 +1,6 @@
 BLOOD := .tools/blood
 
-.PHONY: verify setup test check lint style extended bench
+.PHONY: verify setup test check lint style example extended bench
 
 verify: style test check lint
 
@@ -19,7 +19,11 @@ lint:
 style:
 	@./scripts/style
 
-extended: verify
+example:
+	@mkdir -p .local
+	$(BLOOD) build --release events.main -o .local/events
+
+extended: verify example
 	$(BLOOD) test --release
 	$(BLOOD) test --guard
 	$(BLOOD) test -k 'retained suffix' --seeds 0:256

@@ -1,5 +1,6 @@
 Package {
     name: "events"
+    entry: "events.main"
     deps: [
         Dep { name: "realtime" }
         Dep { name: "realtime.sse", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }

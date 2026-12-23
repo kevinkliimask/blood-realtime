@@ -2,7 +2,7 @@
 
 An experimental library for resuming live event streams in [Blood](https://blood-lang.org/).
 
-[Get started](#get-started) · [Example](examples/reconnect/reconnect_tests.blood) · [Testing](TESTING.md) · [Contributing](CONTRIBUTING.md)
+[Get started](#get-started) · [Run the server](#run-the-server) · [Testing](TESTING.md) · [Contributing](CONTRIBUTING.md)
 
 A build log disconnects at revision 40. When it reconnects, the build has reached 47. Can the server send just the missing lines, or does the viewer need fresh state?
 
@@ -18,6 +18,38 @@ make verify
 ```
 
 Setup verifies and installs Blood 0.0.19 under `.tools/`, links its [agent skill](https://github.com/anomalyco/blood/tree/v0.0.19/skills/blood) locally and fetches the HTTP dependencies pinned in [package.lock](package.lock). No shell profile changes are needed.
+
+## Run the server
+
+Build and start the [local log server](examples/events/main.blood) in one terminal.
+
+```sh
+make example
+.local/events
+```
+
+In another terminal, subscribe to the log. The first event is a `snapshot` with an empty JSON array and an ID ending in `:0`.
+
+```sh
+curl -N http://127.0.0.1:8787/events
+```
+
+In a third terminal, append a line. Each connected viewer receives an `update` with the JSON string `"Starting build"`.
+
+```sh
+curl -fsS --data-binary 'Starting build' http://127.0.0.1:8787/lines
+```
+
+Copy the full ID from the update, stop the subscription with Ctrl+C, and append another line. Replace `<id>` with the ID you copied.
+
+```sh
+curl -fsS --data-binary 'Build complete' http://127.0.0.1:8787/lines
+curl -N -H 'Last-Event-ID: <id>' http://127.0.0.1:8787/events
+```
+
+You should receive just the missed line, then any new ones. The server retains eight updates for up to 60 seconds. If the missing suffix has expired, the server sends a snapshot of the last eight accepted lines. Restarting clears the log and starts a fresh generation.
+
+This example binds to IPv4 loopback and trusts local callers. It accepts up to eight viewers and 1,024 bytes per JSON-encoded line. Replace the fixed reader and writer identities with authenticated principals before adapting it for a shared service. See the [reactor loop](examples/events/server.blood) for socket writes and cleanup.
 
 ## Resume a stream
 
@@ -93,6 +125,8 @@ Supply a `realtime.Access` layer and `std.sys.Clock` to the hub operations. Pass
 - Opening a feed at capacity returns `TopicLimit`. Registering too many tabs returns `SubscriptionLimit`.
 - The hub expires payloads at `max_age_ns` using monotonic time on join, resume, publish and poll. Call `expire()` on idle ticks to release old data without traffic. Expiry preserves the revision counter.
 
+Budget retained payloads separately from client output. An ordered feed holds at most `capacity × max_payload_bytes` encoded bytes. A latest-value feed holds at most one payload. Multiply by the number of feeds using each policy. Reader positions share those bytes. The budget excludes container storage, temporary encoding buffers, application snapshots, in-flight batches and HTTP queues. For example, eight viewers can each have a 64 KiB SSE queue even when the hub reports zero pending bytes.
+
 ## Stream updates over HTTP
 
 The [HTTP consumer](examples/events/events_tests.blood) receives `Last-Event-ID: 7:1` through a Blood `http.Exchange` route. The viewer gets revision 2 before the new revision 3. Run it with `.tools/blood test examples/events/`.
@@ -119,7 +153,7 @@ Signal names accept 1–48 ASCII letters, digits, hyphens or underscores. The ad
 ## Development
 
 - `make verify` checks source style, tests, ownership, types and lint.
-- `make extended` adds optimized tests, memory guards and a seed sweep.
+- `make extended` also builds the server and runs optimized tests, memory guards, a seed sweep and the benchmark checksum.
 - `make bench` measures the recovery decision in isolation.
 
 See [TESTING.md](TESTING.md) for what the checks cover and [AGENTS.md](AGENTS.md) for the agent workflow.

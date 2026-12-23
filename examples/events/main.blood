@@ -1,0 +1,114 @@
+/// Loopback log. All local callers can read and write this one channel.
+namespace events
+
+priv const PORT: u16 = 8787
+priv const WINDOW: u64 = 8
+
+priv layer Readers: realtime.Access {
+    fn allows(principal: u64, channel: u64, action: realtime.Action) -> bool {
+        if channel != 10 { return false }
+        if action == realtime.Action.Publish { return principal == 9 }
+        principal == 1
+    }
+}
+
+priv struct Viewer {
+    priv stream: realtime.sse.Stream<str>,
+    priv first: Option<http.SseDelivery>,
+}
+
+priv struct Log {
+    priv hub: realtime.Hub,
+    priv feed: realtime.Feed<str>,
+    priv lines: Vec<str> = [],
+    priv viewers: Vec<Viewer> = [],
+}
+
+priv fn new_log(generation: u64) -> Log fails { realtime.Error } {
+    let hub = realtime.Hub.new(realtime.Limits {
+        capacity: WINDOW, max_payload_bytes: 1024, max_topics: 1, max_subscriptions: 8,
+    })?
+    let feed = hub.open<str>(10, generation, .Ordered)?
+    Log { hub, feed }
+}
+
+// The snapshot is the last eight lines even when replay has expired.
+priv fn Log.append(mut log: Log, move line: str) -> u16 needs { realtime.Access, std.sys.Clock } {
+    match (try log.hub.publish(9, log.feed, line)) {
+        .Ok(_) => {
+            if log.lines.len() == WINDOW { let _ = log.lines.try_remove(0) }
+            log.lines.push(move line)
+            204
+        },
+        .Err(.PayloadTooLarge) => 413,
+        .Err(.Denied) => 403,
+        .Err(_) => 503,
+    }
+}
+
+priv layer Events(state: std.sync.Mutex<Log>, principal: u64): http.Exchange
+    needs { realtime.Access, std.sys.Clock } {
+    fn routes(mut router: http.RouterBuilder) fails { http.RouteConflict } {
+        router.add_stream(.Get, "/events", 1)?
+        router.add(.Post, "/lines", 2)?
+    }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if http.unmatched_response(req) is .Some(res) { return .Reply(move res) }
+        let host = req.header("Host").unwrap_or("")
+        if host != "127.0.0.1:$PORT" { return .Reply(http.Response.status(403)) }
+        if req.header("Origin") is .Some(origin) && origin != "http://$host" {
+            return .Reply(http.Response.status(403))
+        }
+        if req.route_id == 2 {
+            let text = std.text.from_utf8_slice(req.body_bytes()) ?? return .Reply(http.Response.status(400))
+            if text.is_empty() { return .Reply(http.Response.status(400)) }
+            let status = std.sync.Mutex.with<Log, u16>(state, |mut log: Log| -> u16 {
+                log.append(text.clone())
+            })
+            return .Reply(http.Response.status(status))
+        }
+        let last = req.header("Last-Event-ID").unwrap_or("")
+        let status = std.sync.Mutex.with<Log, u16>(state, |mut log: Log| -> u16 {
+            let result = try realtime.sse.connect(mut log.hub, log.feed, principal, meta.conn_id, last, log.lines)
+            match move result {
+                .Ok((stream, first)) => {
+                    log.viewers.push(Viewer { stream, first })
+                    200
+                },
+                .Err(.Denied) => 403,
+                .Err(_) => 503,
+            }
+        })
+        if status != 200 { return .Reply(http.Response.status(status)) }
+        realtime.sse.outcome()
+    }
+
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
+        // Ordinary POST replies also get a close callback.
+        if meta.route_id != 1 { return }
+        std.sync.Mutex.with<Log, ()>(state, |mut log: Log| {
+            if (log.viewers.find_index { v => v.stream.conn == meta.conn_id }) is .Some(i) {
+                if log.viewers.try_remove(i) is .Some(v) { v.stream.close(mut log.hub) }
+            }
+        })
+    }
+}
+
+priv fn run(state: view std.sync.Mutex<Log>)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, realtime.Access }
+    fails { std.sys.IoError, http.RouteConflict } {
+    provide { http.SseHub.None, http.WorkerLane.None, http.PipeLane.None, Events(state, 1) } {
+        serve(state)?
+    }
+}
+
+/// Run the example until interrupted. Generate a new stream ID on every start.
+pub fn main() fails { std.os.Errno, std.sys.IoError, http.RouteConflict, realtime.Error } {
+    provide { std.sys.Host, Readers } {
+        let generation = std.bytes.load_u64_le(std.sys.Random.bytes(8)?, 0) | 1u64
+        let state = std.sync.Mutex.new(new_log(generation)?)
+        defer { let _ = state.into_inner() }
+        run(state)?
+    }
+}
