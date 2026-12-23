@@ -1,0 +1,89 @@
+/// Bridge typed subscriptions to a single Blood HTTP reactor.
+namespace realtime.sse
+
+priv const QUEUE_BYTES: u64 = 65_536
+// Reserve space for the SSE field names, event name, two decimal u64s and delimiters.
+priv const MAX_DATA_BYTES: u64 = QUEUE_BYTES - 80
+
+/// Bound the socket queue separately from the hub's unread payload budget.
+pub fn outcome() -> http.Outcome {
+    .Sse {
+        head: http.ResponseHead.sse(),
+        config: http.SseConfig { max_queue_bytes: QUEUE_BYTES, heartbeat_ms: 5_000, write_timeout_ms: 10_000 },
+    }
+}
+
+priv fn event_id(cursor: realtime.Cursor) -> str {
+    "${cursor.stream}:${cursor.revision}"
+}
+
+// Only accept IDs we could have issued. Keep both u64s as decimal text on the wire.
+priv fn parse_id(last: str) -> Option<realtime.Cursor> {
+    if last.len() < 3 || last.len() > 41 { return .None }
+    let parts = last.split(":")
+    if parts.len() != 2 { return .None }
+    let stream = std.num.parse_u64(parts[0]) ?? return .None
+    let revision = std.num.parse_u64(parts[1]) ?? return .None
+    let cursor = realtime.Cursor { stream, revision }
+    if event_id(cursor) != last { return .None }
+    .Some(cursor)
+}
+
+/// One subscription per HTTP connection generation. Close it in Exchange.on_close.
+@derive(Copy)
+pub struct Stream<T> {
+    pub conn: http.ConnId,
+    priv principal: u64,
+    priv sub: realtime.Subscription<T>,
+}
+
+/// Pass the Last-Event-ID header or empty text and a snapshot matching the
+/// current head. Queue the optional snapshot before polling for updates.
+pub fn connect<T: std.Json, S: std.Json>(mut hub: realtime.Hub, feed: realtime.Feed<T>,
+    principal: u64, conn: http.ConnId, last: str, snapshot: S)
+    -> (Stream<T>, Option<http.SseDelivery>) needs { realtime.Access, std.sys.Clock } fails { realtime.Error } {
+    if parse_id(last) is .Some(seen) {
+        match (try hub.resume(principal, feed, seen)) {
+            .Ok(sub) => return (Stream<T> { conn, principal, sub }, .None),
+            .Err(.SnapshotRequired) => (),
+            .Err(err) => fail err,
+        }
+    }
+    let cursor = hub.snapshot_cursor(principal, feed)?
+    let sub = hub.join(principal, feed)?
+    let data = std.json.encode(snapshot)
+    if data.len() > MAX_DATA_BYTES {
+        hub.close(sub)
+        fail .PayloadTooLarge
+    }
+    let frame = http.SseFrame { event: "snapshot", id: event_id(cursor), data }
+    (Stream<T> { conn, principal, sub }, .Some(http.SseDelivery { conn, frame }))
+}
+
+/// Dequeue one event. On failure close the connection so the browser can recover.
+pub fn Stream.next<T: std.Json>(s: Stream<T>, mut hub: realtime.Hub) -> Option<http.SseDelivery>
+    needs { realtime.Access, std.sys.Clock } fails { realtime.Error } {
+    let .Some(event) = hub.poll(s.principal, s.sub)? else { return .None }
+    let data = std.json.encode(event.value)
+    if data.len() > MAX_DATA_BYTES {
+        s.close(mut hub)
+        fail .PayloadTooLarge
+    }
+    let frame = http.SseFrame { event: "update", id: event_id(event.cursor), data }
+    .Some(http.SseDelivery { conn: s.conn, frame })
+}
+
+/// Release the reader. A repeated close is harmless even after slot reuse.
+pub fn Stream.close<T>(s: Stream<T>, mut hub: realtime.Hub) {
+    hub.close(s.sub)
+}
+
+/// False means the stream is no longer writable. A queued frame is not an acknowledgement.
+pub fn send(mut reactor: http.Reactor, sockets: http.SocketTransport, delivery: http.SseDelivery, now_ms: u64)
+    -> bool needs { std.sys.Net, std.sys.Poll } {
+    let f = delivery.frame
+    match reactor.push_sse_sockets(sockets, delivery.conn, f.event, f.id, f.data, now_ms) {
+        .Sent | .Queued => true,
+        .Stale | .Overflow | .Closed => false,
+    }
+}

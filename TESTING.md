@@ -8,6 +8,8 @@ Test what the subscriber can observe. Keep a test when it catches a plausible re
 | --- | --- |
 | Focus one file | `.tools/blood test src/recovery_tests.blood` |
 | Check the public examples | `.tools/blood test examples/reconnect/` |
+| Exercise the HTTP consumer | `.tools/blood test examples/events/` |
+| Check SSE framing, limits and recovery | `.tools/blood test sse/stream_tests.blood` |
 | Exercise delivery under pressure | `.tools/blood test src/delivery_tests.blood` |
 | Reproduce one seed | `.tools/blood test -k 'retained suffix' --seed 17` |
 | Run normal checks | `make verify` |
@@ -30,6 +32,12 @@ For regressions, demonstrate the failure before fixing it. Prefer extending a fo
 The extended seed sweep covers cursor decisions, the history ring against a list, and a viewer reconnecting to a running feed. [Delivery tests](src/delivery_tests.blood) also check both join orders under byte pressure and cancel 32 readers at different points in replay. The publisher stops on the overflow event so a later publish cannot hide a missed disconnect. Verify the actual payloads and cursors alongside pending-byte and subscription counts.
 
 These are deterministic in-process tests. They do not measure transport throughput or prove client receipt.
+
+## HTTP and browser checks
+
+The [HTTP example](examples/events/events_tests.blood) runs a request through Blood's in-memory HTTP/1.1 handler and polls the resulting reader. The test harness has no socket or close callback, so the example closes that reader explicitly. [SSE tests](sse/stream_tests.blood) check invalid cursors, authorization, expiry, slot reuse, the encoded size boundary and exact wire fields.
+
+For a live host, follow the same ordered feed in two browser profiles. Compare the rendered line numbers and final state against an independent raw stream reader. Deny a third principal even with a valid copied ID. Cut a connection during publication and verify that the browser's automatic retry resumes the retained suffix. Reload and verify a fresh snapshot. Check for idle heartbeat comments, abort the requests and confirm that all reader counts and pending bytes return to zero.
 
 ## Performance
 

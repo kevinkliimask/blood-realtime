@@ -35,3 +35,4 @@ if [ ! -e .agents/skills/blood ]; then
     ln -s ../../.tools/share/skill .agents/skills/blood
 fi
 .tools/blood --version
+.tools/blood pkg fetch --frozen

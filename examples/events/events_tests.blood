@@ -1,0 +1,75 @@
+namespace events
+
+priv layer Readers: realtime.Access {
+    fn allows(principal: u64, channel: u64, action: realtime.Action) -> bool {
+        if action == realtime.Action.Publish { return principal == 9 }
+        principal == 1 && channel == 10
+    }
+}
+
+// One request in http.TestServer. A real server tracks each full ConnId.
+priv struct Log {
+    priv hub: realtime.Hub,
+    priv feed: realtime.Feed<str>,
+    priv lines: Vec<str>,
+    priv stream: Option<realtime.sse.Stream<str>> = .None,
+    priv first: Option<http.SseDelivery> = .None,
+}
+
+priv layer Events(state: std.sync.Mutex<Log>, principal: u64): http.Exchange
+    needs { realtime.Access, std.sys.Clock } {
+    fn routes(mut router: http.RouterBuilder) fails { http.RouteConflict } {
+        router.add_stream(.Get, "/events", 1)?
+    }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if http.unmatched_response(req) is .Some(res) { return .Reply(move res) }
+        let last = req.header("Last-Event-ID").unwrap_or("")
+        let status = std.sync.Mutex.with<Log, u16>(state, |mut log: Log| -> u16 {
+            let result = try realtime.sse.connect(mut log.hub, log.feed, principal, meta.conn_id, last, log.lines)
+            match move result {
+                .Ok((stream, first)) => {
+                    log.stream = .Some(stream)
+                    log.first = move first
+                    200
+                },
+                .Err(.Denied) => 403,
+                .Err(_) => 503,
+            }
+        })
+        if status != 200 { return .Reply(http.Response.status(status)) }
+        realtime.sse.outcome()
+    }
+}
+
+priv fn request(state: view std.sync.Mutex<Log>, user: u64) -> http.TestRes needs { realtime.Access, std.sys.Clock } {
+    provide { Events(state, user) } {
+        http.call_exchange(http.TestReq.get("/events").header("Last-Event-ID", "7:1"))
+    }
+}
+
+test "HTTP resumes after the browser event id and hands off to live updates" {
+    provide { Readers, std.sys.Clock.Fixed } {
+        let hub = realtime.Hub.new(realtime.Limits { capacity: 2, max_payload_bytes: 64 })?
+        let feed = hub.open<str>(10, 7, .Ordered)?
+        let lines: Vec<str> = ["A", "B"]
+        for line in lines { let _ = hub.publish(9, feed, line)? }
+        let state = std.sync.Mutex.new(Log { hub, feed, lines })
+        let denied = request(state, 2)
+        let response = request(state, 1)
+        let log = state.into_inner()
+        assert denied.status == 403
+        assert response.status == 200 && response.header("Content-Type") == .Some("text/event-stream")
+        assert log.first.is_none()
+        let .Some(stream) = log.stream else { fail NotFound {} }
+        let _ = log.hub.publish(9, feed, "C")?
+        let .Some(b) = stream.next(mut log.hub)? else { fail NotFound {} }
+        assert b.frame.id == "7:2" && b.frame.event == "update"
+        assert std.json.decode<str>(b.frame.data)? == "B"
+        let .Some(c) = stream.next(mut log.hub)? else { fail NotFound {} }
+        assert c.frame.id == "7:3" && std.json.decode<str>(c.frame.data)? == "C"
+        assert stream.next(mut log.hub)?.is_none()
+        stream.close(mut log.hub)
+        assert log.hub.subscriptions() == 0
+    }
+}

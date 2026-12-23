@@ -6,7 +6,7 @@ An experimental library for resuming live event streams in [Blood](https://blood
 
 A build log disconnects at revision 40. When it reconnects, the build has reached 47. Can the server send just the missing lines, or does the viewer need fresh state?
 
-This pre-release library keeps bounded history and delivers typed events in memory. The application supplies access policy and a clock. The package has no external dependencies or HTTP server.
+The [core package](src/package.blood) keeps bounded history and delivers typed events in memory. It has no external dependencies or host capabilities. The optional [SSE adapter](sse/) connects a hub to an application's Blood HTTP reactor. The application supplies the clock, authentication, access policy and snapshots.
 
 ## Get started
 
@@ -17,7 +17,7 @@ make setup
 make verify
 ```
 
-Setup verifies the pinned Blood 0.0.19 archive and installs it under `.tools/` in this checkout. It also links the matching [Blood agent skill](https://github.com/anomalyco/blood/tree/v0.0.19/skills/blood) into the project's local skills directory. No shell profile changes are needed.
+Setup verifies and installs Blood 0.0.19 under `.tools/`, links its [agent skill](https://github.com/anomalyco/blood/tree/v0.0.19/skills/blood) locally and fetches the HTTP dependencies pinned in [package.lock](package.lock). No shell profile changes are needed.
 
 ## Resume a stream
 
@@ -92,6 +92,21 @@ Supply a `realtime.Access` layer and `std.sys.Clock` to the hub operations. Pass
 - [Limits](src/access.blood) bound active topics, subscriptions globally and per viewer, retained entries per feed, payload bytes, maximum age and outstanding bytes. All limits must be positive. `pending_bytes()` charges encoded JSON once per waiting tab even though history holds one copy. Size checks happen after encoding, so cap untrusted inputs before decoding or constructing an event.
 - Opening a feed at capacity returns `TopicLimit`. Registering too many tabs returns `SubscriptionLimit`.
 - The hub expires payloads at `max_age_ns` using monotonic time on join, resume, publish and poll. Call `expire()` on idle ticks to release old data without traffic. Expiry preserves the revision counter.
+
+## Stream updates over HTTP
+
+The [HTTP consumer](examples/events/events_tests.blood) receives `Last-Event-ID: 7:1` through a Blood `http.Exchange` route. The viewer gets revision 2 before the new revision 3. Run it with `.tools/blood test examples/events/`.
+
+The optional `realtime.sse` package depends on Blood's `http` package. See the [consumer manifest](examples/events/package.blood) and [workspace grants](workspace.blood) for the required Clock, Fs, Net, Process, Random and Scheduler permissions. Applications using only `realtime` can omit the adapter and those grants.
+
+1. Register a streaming GET route. Authenticate the request and verify its origin before reading application state. Use a same-origin session cookie and keep credentials out of stream URLs.
+2. Under one owner per reactor, call `realtime.sse.connect` with the hub, feed, authenticated principal, full `http.ConnId`, last event ID (or `""`) and a snapshot matching the current head. Map access failures to an HTTP error before starting the stream. Store the returned stream and optional first frame, then return `realtime.sse.outcome()`.
+3. Send any initial `snapshot` first. Poll `stream.next(mut hub)` for `update` frames in bounded batches. Release the owner before writing each batch with `realtime.sse.send`. Stop on an error or a false return and close the connection with `reactor.close_stream_sockets`. Successful writes include queued frames and do not confirm receipt.
+4. In `Exchange.on_close`, remove the entry for that exact connection generation and call `stream.close(mut hub)`. Discard pending frames when access is revoked or a subscription closes.
+
+Event data is JSON. IDs contain two unsigned decimal integers, `stream:revision`. Preserve the ID as text in the browser so large values stay exact. Missing, malformed, expired, foreign and future IDs produce a replacement snapshot. A current ID waits for live data. [EventSource](https://html.spec.whatwg.org/multipage/server-sent-events.html#the-last-event-id-header) sends its last ID on automatic retry. Reloading creates a new EventSource with no such position. If the application cannot apply an ordered event, reconnect with a fresh EventSource to request a snapshot.
+
+The adapter caps each encoded JSON value at 65,456 bytes, leaving space for framing in the 65,536-byte socket queue. Bound application inputs before encoding. A stalled write times out after 10 seconds. An idle stream receives a comment heartbeat every 5 seconds. A full socket queue disconnects that viewer. Size the hub's payload limit and the application's snapshot to fit, and bound any batches the application holds outside the hub.
 
 ## Development
 
