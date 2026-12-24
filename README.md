@@ -165,7 +165,13 @@ The adapter caps each encoded JSON value at 65,456 bytes, leaving space for fram
 
 The [shared canvas example](examples/events/presence_tests.blood) uses one HTTP connection for two different kinds of data. Edits use an ordered feed. Pointer positions use a separate `.Latest` feed, so a newer position replaces an unread one. Publish a complete roster when several people share a single latest-value feed.
 
-After an authorized poll, pass the replaceable value to `realtime.sse.signal(conn, "pointer", value)` and send the returned delivery on that connection. A signal omits the SSE `id` field. A disconnect immediately after a pointer update still resumes from the last ordered edit. Rebuild presence from current state on each join, expire inactive participants in the application and close both subscriptions on disconnect.
+Keep a [`realtime.Signal<T>`](src/signal.blood) per authenticated tab for short-lived state such as a pointer or typing indicator. `Signal.new<Position>(5_000)?` starts empty with a five-second lifetime. Use monotonic milliseconds from the server throughout. A zero lifetime fails with `InvalidLimits`. Each signal owns at most one value. Limit the number of tabs and validate each input before storing it.
+
+- Call `update(.Some(position), now_ms)` on activity or `update(.None, now_ms)` to clear it. An identical update renews an active value and returns `false`, avoiding a redundant broadcast.
+- Call `expire(now_ms)` on idle ticks. At the deadline it drops the value and returns `true` once. The tab stays connected and keeps its ordered subscription.
+- When `update` or `expire` returns `true`, rebuild the roster from each tab's `current(now_ms)` and publish it, even when it becomes empty. The result is a borrowed value or `None`. A read hides expired data even before the next tick.
+
+After an authorized poll, pass the replaceable value to `realtime.sse.signal(conn, "pointer", value)` and send the returned delivery on that connection. A signal omits the SSE `id` field. A disconnect immediately after a pointer update still resumes from the last ordered edit. Rebuild presence on each join and discard the tab's signal and both subscriptions on disconnect.
 
 Signal names accept 1–48 ASCII letters, digits, hyphens or underscores. The adapter reserves `snapshot`, `update`, `open` and `error`. Invalid names fail with `InvalidPayload`. Signals follow the same JSON size limit as ordered events.
 

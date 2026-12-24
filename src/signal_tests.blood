@@ -1,0 +1,38 @@
+namespace realtime
+
+test "a repeated signal extends its lifetime without republishing" {
+    assert (try Signal.new<str>(0)) is .Err(.InvalidLimits)
+    let signal = Signal.new<str>(10)?
+    assert signal.current(0).is_none()
+    assert signal.update(.Some("drawing"), 0)
+    assert !signal.update(.Some("drawing"), 9)
+    assert !signal.expire(10)
+    let .Some(value) = signal.current(18) else { fail NotFound {} }
+    assert value == "drawing"
+    assert signal.current(19).is_none()
+    assert signal.expire(19)
+    assert !signal.expire(20)
+    assert signal.current(20).is_none()
+}
+
+test "signal replacement and explicit removal are independent across tabs" {
+    let one = Signal.new<u64>(5)?
+    let two = Signal.new<u64>(5)?
+    assert !one.update(.None, 0)
+    assert one.update(.Some(1), 0)
+    assert two.update(.Some(2), 1)
+    assert two.update(.Some(3), 2)
+    assert one.update(.Some(1), 5)
+    assert two.update(.None, 5)
+    assert !two.expire(7)
+    assert two.current(7).is_none()
+    assert one.current(9).is_some()
+    assert one.expire(10)
+}
+
+test "signal age does not wrap at the end of the clock" {
+    let signal = Signal.new<u64>(10)?
+    assert signal.update(.Some(1), std.u64.MAX - 2)
+    assert !signal.expire(std.u64.MAX)
+    assert signal.current(std.u64.MAX).is_some()
+}

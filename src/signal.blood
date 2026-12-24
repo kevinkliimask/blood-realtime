@@ -1,0 +1,43 @@
+/// One transient value per connection, independent of any ordered cursor.
+namespace realtime
+
+/// Keep this alongside the authenticated connection. Use the same monotonic
+/// millisecond clock for updates, reads and idle ticks.
+@derive(Copy)
+pub struct Signal<T> {
+    priv value: Option<T>,
+    priv updated_ms: u64,
+    priv lifetime_ms: u64,
+}
+
+/// Start empty. Bound the number of connections and validate each value before storing it.
+pub fn Signal.new<T>(lifetime_ms: u64) -> Signal<T> fails { Error } {
+    if lifetime_ms == 0 { fail .InvalidLimits }
+    Signal<T> { value: .None, updated_ms: 0, lifetime_ms }
+}
+
+priv fn expired<T>(s: Signal<T>, now_ms: u64) -> bool {
+    s.value.is_some() && now_ms >= s.updated_ms && now_ms - s.updated_ms >= s.lifetime_ms
+}
+
+/// Replace or clear the value. Repeating an active value refreshes its
+/// lifetime without asking the application to publish an unchanged roster.
+pub fn Signal.update<T: std.Eq>(mut s: Signal<T>, move next: Option<T>, now_ms: u64) -> bool {
+    let changed = s.value != next || expired(s, now_ms)
+    s.value = move next
+    s.updated_ms = now_ms
+    changed
+}
+
+/// Borrow the active value. Expired data stays hidden even before the next idle tick.
+pub fn Signal.current<T>(s: Signal<T>, now_ms: u64) -> Option<view T> from { s } {
+    if expired(s, now_ms) { return .None }
+    if s.value is .Some(value) { .Some(value) } else { .None }
+}
+
+/// Release a stale value. True means the application should publish its removal.
+pub fn Signal.expire<T>(mut s: Signal<T>, now_ms: u64) -> bool {
+    if !expired(s, now_ms) { return false }
+    s.value = .None
+    true
+}

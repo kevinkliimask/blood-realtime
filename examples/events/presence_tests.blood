@@ -1,6 +1,6 @@
 namespace events
 
-@derive(Copy, std.Json)
+@derive(Copy, Eq, std.Json)
 priv struct Position {
     priv x: i64,
     priv y: i64,
@@ -11,6 +11,51 @@ priv layer Participants: realtime.Access {
         if channel != 1 && channel != 2 { return false }
         if action == realtime.Action.Publish { return principal == 9 }
         principal == 1
+    }
+}
+
+test "a quiet tab drops out of the pointer roster without losing ordered edits" {
+    provide { Participants, std.sys.Clock.Fixed } {
+        let hub = realtime.Hub.new(realtime.Limits { capacity: 4, max_payload_bytes: 128 })?
+        let edits = hub.open<str>(1, 7, .Ordered)?
+        let roster = hub.open<Vec<Position>>(2, 8, .Latest)?
+        let left = hub.join(1, edits)?
+        let right = hub.join(1, edits)?
+        let pointers = hub.join(1, roster)?
+        let first = realtime.Signal.new<Position>(5_000)?
+        let second = realtime.Signal.new<Position>(5_000)?
+        let a = Position { x: 5, y: 1 }
+        let b = Position { x: 42, y: -3 }
+        assert first.update(.Some(a), 0)
+        assert second.update(.Some(b), 0)
+        let _ = hub.publish(9, roster, [a, b])?
+        let _ = hub.publish(9, edits, "Add a note")?
+
+        // A refresh keeps the second pointer alive without a redundant broadcast.
+        assert !second.update(.Some(b), 3_000)
+        assert first.expire(5_000)
+        assert !second.expire(5_000)
+        let active: Vec<Position> = []
+        if first.current(5_000) is .Some(p) { active.push(p.to_owned()) }
+        if second.current(5_000) is .Some(p) { active.push(p.to_owned()) }
+        let _ = hub.publish(9, roster, active)?
+        let .Some(latest) = hub.poll(1, pointers)? else { fail NotFound {} }
+        assert latest.value == [b]
+        assert second.expire(8_000)
+        let _ = hub.publish(9, roster, [])?
+        let .Some(empty) = hub.poll(1, pointers)? else { fail NotFound {} }
+        assert empty.value.is_empty()
+        assert hub.poll(1, pointers)?.is_none()
+        let _ = hub.publish(9, edits, "Move the note")?
+        for tab in [left, right] {
+            let .Some(first_edit) = hub.poll(1, tab)? else { fail NotFound {} }
+            let .Some(next) = hub.poll(1, tab)? else { fail NotFound {} }
+            assert first_edit.cursor.id() == "7:1" && first_edit.value == "Add a note"
+            assert next.cursor.id() == "7:2" && next.value == "Move the note"
+            hub.close(tab)
+        }
+        hub.close(pointers)
+        assert hub.pending_bytes() == 0 && hub.subscriptions() == 0
     }
 }
 
