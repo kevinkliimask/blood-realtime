@@ -8,6 +8,7 @@ pub enum Action {
     Replay,
     Snapshot,
     Publish,
+    Presence,
 }
 
 /// Supply a policy for authenticated server-side principal IDs.

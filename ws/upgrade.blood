@@ -15,7 +15,8 @@ priv fn single(req: http.Request, name: str) -> str {
 
 /// Call after checking the host, origin and application credentials.
 /// Take ownership in Exchange.on_upgrade, after the 101 response has flushed.
-pub fn upgrade(req: http.Request) -> http.Outcome {
+/// The callback receives the application tag as flight.raw().
+pub fn upgrade(req: http.Request, tag: u64 = 0) -> http.Outcome {
     let protocol = req.head.upgrade_protocol(req.rx).unwrap_or("")
     if req.method() != http.Method.Get || !protocol.eq_ignore_ascii_case("websocket")
         || req.head.chunked || req.head.content_length != 0 || single(req, "Sec-WebSocket-Version") != "13" {
@@ -27,5 +28,5 @@ pub fn upgrade(req: http.Request) -> http.Outcome {
     head.headers.set("Connection", "Upgrade") ?? return .Abort
     head.headers.set("Upgrade", "websocket") ?? return .Abort
     head.headers.set("Sec-WebSocket-Accept", accept) ?? return .Abort
-    .Upgrade { head }
+    .Upgrade { head, flight: http.FlightId.new(tag) }
 }

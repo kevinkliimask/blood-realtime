@@ -5,7 +5,7 @@ priv layer Access.Team: Access {
     fn allows(principal: u64, channel: u64, action: Action) -> bool {
         if principal == 9 { return action == Action.Publish }
         if principal == 2 { return channel == 10 }
-        principal == 1 && channel == 10 && action != Action.Publish
+        principal == 1 && channel == 10 && action != Action.Publish && action != Action.Presence
     }
 }
 
@@ -96,6 +96,49 @@ test "poll rechecks access before releasing pending live or replay data" {
             assert (try hub.poll(1, live)) is .Err(.Denied)
             assert hub.subscriptions() == 0 && hub.pending_bytes() == 0
         }
+    }
+}
+
+test "presence requires permission and excludes revoked and retired readers" {
+    let hub = Hub.new(Limits { capacity: 2, max_payload_bytes: 32 })?
+    let feed = hub.open<str>(10, 7, .Ordered)?
+    provide { Access.Team, std.sys.Clock.Fixed } {
+        let old = hub.join(1, feed)?
+        let _ = hub.join(1, feed)?
+        let operator = hub.join(2, feed)?
+        assert hub.members(2, feed)?.len() == 2
+        assert (try hub.members(1, feed)) is .Err(.Denied)
+        provide { Access.Revoked } {
+            assert hub.members(2, feed)? == [Member { principal: 2, subscriptions: 1 }]
+        }
+        hub.revoke(1, feed)
+        assert hub.members(2, feed)? == [Member { principal: 2, subscriptions: 1 }]
+        hub.retire(feed)
+        assert (try hub.members(9, feed)) is .Err(.Denied)
+        assert (try hub.members(2, feed)) is .Err(.Closed)
+        let fresh = hub.open<str>(10, 8, .Ordered)?
+        let _ = hub.join(1, fresh)?
+        hub.close(old)
+        hub.close(operator)
+        assert hub.members(2, fresh)? == [Member { principal: 1, subscriptions: 1 }]
+    }
+}
+
+test "membership drops a lagging tab on eviction and the last on expiry" {
+    let hub = Hub.new(Limits { capacity: 1, max_payload_bytes: 32, max_age_ns: 10 })?
+    let feed = hub.open<str>(10, 7, .Ordered)?
+    provide { Access.Team, std.sys.Clock.Test } {
+        let slow = hub.join(1, feed)?
+        let active = hub.join(1, feed)?
+        let _ = hub.publish(9, feed, "A")?
+        assert hub.poll(1, active)?.is_some()
+        let _ = hub.publish(9, feed, "B")?
+        assert !hub.registered(slow) && hub.registered(active)
+        assert hub.members(2, feed)? == [Member { principal: 1, subscriptions: 1 }]
+        std.sys.Clock.Test.advance(std.time.nanos(10))
+        assert hub.members(2, feed)?.is_empty()
+        assert !hub.registered(active)
+        assert hub.pending_bytes() == 0
     }
 }
 

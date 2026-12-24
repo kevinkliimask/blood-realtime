@@ -13,6 +13,7 @@ priv struct Progress {
 // Only the worker publishes. The app supplies authenticated principal IDs.
 priv layer Access.Build: realtime.Access {
     fn allows(principal: u64, channel: u64, action: realtime.Action) -> bool {
+        if action == realtime.Action.Presence { return false }
         if action == realtime.Action.Publish { return principal == 9 }
         (principal == 1 && channel == 10) || (principal == 2 && channel == 20)
     }

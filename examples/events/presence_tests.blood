@@ -9,8 +9,29 @@ priv struct Position {
 priv layer Participants: realtime.Access {
     fn allows(principal: u64, channel: u64, action: realtime.Action) -> bool {
         if channel != 1 && channel != 2 { return false }
-        if action == realtime.Action.Publish { return principal == 9 }
+        if action == realtime.Action.Publish || action == realtime.Action.Presence { return principal == 9 }
         principal == 1
+    }
+}
+
+test "one person stays online until their last tab leaves" {
+    provide { Participants, std.sys.Clock.Fixed } {
+        let hub = realtime.Hub.new(realtime.Limits { capacity: 4, max_payload_bytes: 64 })?
+        let edits = hub.open<str>(1, 7, .Ordered)?
+        let signals = hub.open<Position>(2, 8, .Latest)?
+        let first = hub.join(1, edits)?
+        let (second, _) = hub.follow(1, edits, "7:0")?
+        let pointer = hub.join(1, signals)?
+        assert hub.members(9, edits)? == [realtime.Member { principal: 1, subscriptions: 2 }]
+        assert (try hub.members(1, edits)) is .Err(.Denied)
+        hub.close(first)
+        hub.close(first)
+        assert hub.members(9, edits)? == [realtime.Member { principal: 1, subscriptions: 1 }]
+        hub.close(second)
+        assert hub.members(9, edits)?.is_empty()
+        assert hub.members(9, signals)? == [realtime.Member { principal: 1, subscriptions: 1 }]
+        hub.close(pointer)
+        assert hub.subscriptions() == 0
     }
 }
 

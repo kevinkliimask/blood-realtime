@@ -99,6 +99,47 @@ pub fn Hub.subscriptions(h: Hub) -> u64 {
     count
 }
 
+priv fn reader_index<T>(h: Hub, sub: Subscription<T>) -> Option<(u64, u64)> {
+    let viewer = h.viewers.find_index { v => v.principal == sub.principal }
+    let .Some(v) = viewer else { return .None }
+    let index = h.viewers[v].tabs.find_index { r => r.id == sub.id && r.seen.stream == sub.feed.stream }
+    let .Some(j) = index else { return .None }
+    .Some((v, j))
+}
+
+/// Check a server-owned handle without consuming an event. Call expire first
+/// on idle ticks. Registration does not grant permission to read.
+pub fn Hub.registered<T>(h: Hub, sub: Subscription<T>) -> bool {
+    reader_index(h, sub).is_some()
+}
+
+/// One principal's registered subscriptions to a single feed generation.
+@derive(Copy, Eq, Show)
+pub struct Member {
+    pub principal: u64,
+    pub subscriptions: u64,
+}
+
+/// List each current reader once. A subscription counts as a tab only
+/// when the application opens one subscription per tab on this feed.
+pub fn Hub.members<T>(mut h: Hub, principal: u64, feed: Feed<T>) -> Vec<Member>
+    needs { Access, std.sys.Clock } fails { Error } {
+    authorize(principal, feed.channel, .Presence)?
+    let _ = topic_index(h, feed)?
+    h.expire()
+    let members: Vec<Member> = []
+    for viewer in h.viewers {
+        let count = 0u64
+        for tab in viewer.tabs {
+            if tab.seen.stream == feed.stream { count += 1 }
+        }
+        if count > 0 && Access.allows(viewer.principal, feed.channel, .Join) {
+            members.push(Member { principal: viewer.principal, subscriptions: count })
+        }
+    }
+    members
+}
+
 priv fn viewer_bytes(v: Viewer) -> u64 {
     let bytes = 0u64
     for tab in v.tabs { bytes += tab.pending }
@@ -315,10 +356,8 @@ pub fn Hub.poll<T: std.Json>(mut h: Hub, principal: u64, sub: Subscription<T>) -
         fail .Denied
     }
     h.expire()
-    let viewer = h.viewers.find_index { v => v.principal == principal }
-    let .Some(v) = viewer else { fail .Closed }
-    let index = h.viewers[v].tabs.find_index { r => r.id == sub.id && r.seen.stream == sub.feed.stream }
-    let .Some(j) = index else { fail .Closed }
+    let .Some(at) = reader_index(h, sub) else { fail .Closed }
+    let (v, j) = at
     let tab = h.viewers[v].tabs[j]
     let seen = tab.seen
     if seen.revision < tab.replay_through && !Access.allows(principal, sub.feed.channel, .Replay) {

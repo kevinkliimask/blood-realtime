@@ -11,6 +11,7 @@ Test what the subscriber can observe. Keep a test when it catches a plausible re
 | Exercise the HTTP consumer | `.tools/blood test examples/events/` |
 | Build the loopback HTTP server | `make example` |
 | Mix ordered edits with pointer positions | `.tools/blood test examples/events/presence_tests.blood` |
+| Check roster access, revocation and subscription eviction | `.tools/blood test src/access_tests.blood` |
 | Check signal renewal, explicit removal and expiry | `.tools/blood test src/signal_tests.blood` |
 | Check WebSocket upgrades, framing, timeouts and loopback I/O | `.tools/blood test ws/` |
 | Check shared wire IDs, replay authorization and budgets | `.tools/blood test src/follow_tests.blood` |
@@ -59,6 +60,8 @@ For a live host, follow the same ordered feed in two browser profiles. Compare t
 For a mixed stream, move a pointer several times between edits. Check the raw event block for an omitted `id` field. An empty `id:` would clear the browser's resume position. Reconnect after the signal, confirm that the next edit arrives in order and verify that an expired pointer disappears.
 
 Keep two tabs connected and renew just one pointer before its deadline. At the other pointer's deadline, check that only the renewed pointer remains. When the last pointer expires, publish an empty roster. Both tabs should still receive the next ordered edit without reconnecting. Use explicit monotonic times for the boundary checks.
+
+Open two tabs with the same principal and a third with a different principal but the same display name. Expect two people and three edit subscriptions. Deny a reader permission to list members while still allowing edits to arrive. Leave one tab behind until history evicts its unread edit. Check that only its handle becomes unregistered and its pointer disappears. The other tab keeps the person online until it closes.
 
 ## WebSocket recovery
 

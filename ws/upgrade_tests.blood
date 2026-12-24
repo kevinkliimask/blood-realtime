@@ -6,13 +6,13 @@ priv fn handshake(fields: str) -> http.Outcome fails { NotFound } {
     rx.push_str("Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n$fields\r\n")
     let at = 0u64
     let .Whole { req } = http.next_request(rx, mut at, 0) else { fail NotFound {} }
-    upgrade(http.Request.from_wire(req, move rx))
+    upgrade(http.Request.from_wire(req, move rx), 42)
 }
 
 test "upgrade requires one key, version 13 and a Connection upgrade token" {
     let fields = "Connection: keep-alive, Upgrade\r\nSec-WebSocket-Version: 13\r\n"
-    let .Upgrade { head, .. } = handshake(fields)? else { fail NotFound {} }
-    assert head.status == 101
+    let .Upgrade { head, flight } = handshake(fields)? else { fail NotFound {} }
+    assert head.status == 101 && flight.raw() == 42
     for invalid in ["Sec-WebSocket-Version: 13\r\n", "Connection: Upgrade\r\nSec-WebSocket-Version: 8\r\n",
         "${fields}Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n", "${fields}Sec-WebSocket-Version: 13\r\n"] {
         let .Reply(res) = handshake(invalid)? else { fail NotFound {} }

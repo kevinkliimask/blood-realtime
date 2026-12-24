@@ -8,6 +8,7 @@ priv const WINDOW: u64 = 8
 priv layer Readers: realtime.Access {
     fn allows(principal: u64, channel: u64, action: realtime.Action) -> bool {
         if channel != 10 { return false }
+        if action == realtime.Action.Presence { return false }
         if action == realtime.Action.Publish { return principal == 9 }
         principal == 1
     }
