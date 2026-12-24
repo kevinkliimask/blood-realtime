@@ -19,3 +19,4 @@ jobs:
       - run: make setup
       - run: git diff --exit-code -- package.lock
       - run: make extended
+      - run: make client

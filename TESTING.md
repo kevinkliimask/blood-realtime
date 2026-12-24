@@ -15,6 +15,7 @@ Test what the subscriber can observe. Keep a test when it catches a plausible re
 | Check signal renewal, explicit removal and expiry | `.tools/blood test src/signal_tests.blood` |
 | Check WebSocket upgrades, framing, timeouts and loopback I/O | `.tools/blood test ws/` |
 | Check shared wire IDs, replay authorization and budgets | `.tools/blood test src/follow_tests.blood` |
+| Check ordered JavaScript cursors with Node | `make client` |
 | Check SSE framing, limits and recovery | `.tools/blood test sse/stream_tests.blood` |
 | Exercise delivery under pressure | `.tools/blood test src/delivery_tests.blood` |
 | Reproduce one seed | `.tools/blood test -k 'retained suffix' --seed 17` |
@@ -50,6 +51,10 @@ The extended seed sweep covers cursor decisions, the history ring against a list
 These are deterministic in-process tests. They do not measure transport throughput or prove client receipt.
 
 ## HTTP and browser checks
+
+The [client tests](client/cursor.test.mjs) check both unsigned 64-bit fields, including consecutive values above JavaScript's safe integer range. They cover duplicate delivery, gaps, stale snapshots, generation changes and malformed IDs. Run `make client` separately from the Blood checks.
+
+In a browser, deliver the same update twice and verify a single application with no reconnect. Then skip a revision or send a snapshot with an invalid ID. Keep the last valid view intact until a fresh snapshot arrives. Disconnect during recovery and compare the next applied ID and payload against a second, uninterrupted client.
 
 The [HTTP tests](examples/events/events_tests.blood) exercise the same routes and delivery loop as the [runnable server](README.md#run-the-server). They cover ordered replay, a stale cursor, snapshot ordering, denied reads and rejected writes. Blood's in-memory handler uses one placeholder connection ID. Ordinary replies trigger close callbacks, while a streaming GET has no socket to disconnect. The tests explicitly release that reader. [SSE tests](sse/stream_tests.blood) check invalid cursors, authorization, expiry, slot reuse, the encoded size boundary and exact wire fields.
 

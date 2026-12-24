@@ -1,6 +1,6 @@
 BLOOD := .tools/blood
 
-.PHONY: verify setup test check lint style example extended bench
+.PHONY: verify setup test check lint style example extended bench client
 
 verify: style test check lint
 
@@ -9,6 +9,9 @@ setup:
 
 test:
 	$(BLOOD) test
+
+client:
+	node client/cursor.test.mjs
 
 check:
 	$(BLOOD) check

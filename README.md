@@ -53,17 +53,22 @@ This example binds to IPv4 loopback and trusts local callers. It accepts up to e
 
 ### Try a WebSocket
 
-The same log accepts WebSockets at `ws://127.0.0.1:8787/live`. With the server running, use Node 22 or newer in a terminal.
+The same log accepts WebSockets at `ws://127.0.0.1:8787/live`. With the server running, use Node 22 or newer from the checkout root.
 
 ```sh
 node --input-type=module <<'JS'
+import { nextCursor } from './client/cursor.mjs'
+let cursor = null
 const socket = new WebSocket('ws://127.0.0.1:8787/live')
-socket.onopen = () => socket.send(JSON.stringify({ last: '' }))
+socket.onopen = () => socket.send(JSON.stringify({ last: cursor?.id ?? '' }))
 socket.onmessage = ({ data }) => {
-  const message = JSON.parse(data)
-  console.log(message)
-  if (message.event === 'snapshot') socket.send(JSON.stringify('Hello from WebSocket'))
-  if (message.event === 'update') socket.close()
+  const { event, id, data: value } = JSON.parse(data)
+  const next = nextCursor(cursor, event, id)
+  if (!next) return
+  console.log(id, value)
+  cursor = next
+  if (event === 'snapshot') socket.send(JSON.stringify('Hello from WebSocket'))
+  if (event === 'update') socket.close()
 }
 JS
 ```
@@ -162,6 +167,41 @@ Event data is JSON. IDs contain two unsigned decimal integers, `stream:revision`
 
 The adapter caps each encoded JSON value at 65,456 bytes, leaving space for framing in the 65,536-byte socket queue. Bound application inputs before encoding. A stalled write times out after 10 seconds. An idle stream receives a comment heartbeat every 5 seconds. A full socket queue disconnects that viewer. Size the hub's payload limit and the application's snapshot to fit, and bound any batches the application holds outside the hub.
 
+### Apply ordered events in a browser
+
+Serve [cursor.mjs](client/cursor.mjs) with your app as a JavaScript module. It has no dependencies. Keep a cursor per ordered feed and start with `null` on a fresh page. The following example tracks the last eight lines from the log server on the same origin.
+
+```js
+import { nextCursor } from './cursor.mjs'
+
+let cursor = null
+let lines = []
+function follow() {
+  const source = new EventSource('/events')
+  function receive({ type, lastEventId, data }) {
+    try {
+      const next = nextCursor(cursor, type, lastEventId)
+      if (!next) return
+      const value = JSON.parse(data)
+      const batch = type === 'snapshot' ? value : [value]
+      if (!Array.isArray(batch) || !batch.every(line => typeof line === 'string')) {
+        throw new TypeError('Invalid log data')
+      }
+      lines = type === 'snapshot' ? batch : [...lines, value].slice(-8)
+      cursor = next
+    } catch {
+      source.close()
+      setTimeout(follow, 1000)
+    }
+  }
+  source.addEventListener('snapshot', receive)
+  source.addEventListener('update', receive)
+}
+follow()
+```
+
+`nextCursor` returns the original `id`, a decimal `stream` string and a `bigint` revision. A repeated update returns `null`. The helper throws on gaps, malformed IDs, updates from a different stream and older snapshots of the same stream. A snapshot can replace the generation or refresh the current revision. Validate your own payloads and save the cursor only after applying them. Handle presence and other replaceable signals separately.
+
 ### Show live pointers alongside ordered edits
 
 The [shared canvas example](examples/events/presence_tests.blood) uses one HTTP connection for two different kinds of data. Edits use an ordered feed. Pointer positions use a separate `.Latest` feed, so a newer position replaces an unread one. Publish a complete roster when several people share a single latest-value feed.
@@ -196,6 +236,7 @@ The adapter sends a ping every five seconds. After 20 seconds without a matching
 ## Development
 
 - `make verify` checks source style, tests, ownership, types and lint.
+- `make client` checks the optional JavaScript module with Node. No package install is needed.
 - `make extended` also builds the server and runs optimized tests, memory guards, a seed sweep and the benchmark checksum.
 - `make bench` measures the recovery decision in isolation.
 
