@@ -178,7 +178,9 @@ The [log example](examples/events/socket.blood) uses one nonblocking socket per 
 3. For an ordered feed, call `hub.follow(principal, feed, last)` under the same owner as the document. The result holds a reader and an optional cursor. When present, capture the matching snapshot and send it first. Otherwise start polling immediately. Malformed or unavailable positions request a snapshot. Authorization and budget errors propagate. Keep `cursor.id()` as text and advance the client's position only after applying a snapshot or ordered update.
 4. Queue typed JSON values with `socket.queue(value)` and call `socket.flush(now_ms)` outside the state lock, even on idle ticks. Use `pending_bytes()` to bound the next batch. A successful flush can leave unsent bytes. On any failure, close the reader and consume the socket with `socket.close()`. Detached peers have no HTTP close callback.
 
-Incoming masked text messages are limited to 16 KiB across all fragments. A socket may retain an incomplete frame and a partial message at once. The 64 KiB outbound queue includes frame headers and control frames. A single JSON value can occupy at most 65,532 bytes. Bound values before encoding. The adapter sends a ping every five seconds and closes on 20 seconds without a matching pong or 10 seconds without write progress. It does not negotiate extensions or accept binary messages.
+Incoming masked text messages are limited to 16 KiB across all fragments. A socket may retain an incomplete frame and a partial message at once. The 64 KiB outbound queue includes frame headers and control frames. A single JSON value can occupy at most 65,532 bytes. Bound values before encoding. The adapter does not negotiate extensions or accept binary messages.
+
+The adapter sends a ping every five seconds. After 20 seconds without a matching pong or 10 seconds without write progress, both `receive` and `flush` return `Closed`. At either deadline, `receive` stops delivering commands, including text already buffered on the socket.
 
 ## Development
 

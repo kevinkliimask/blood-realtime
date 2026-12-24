@@ -61,7 +61,11 @@ For a mixed stream, move a pointer several times between edits. Check the raw ev
 
 Run `make example` and start `.local/events`. Keep an SSE subscriber open while running the [WebSocket example](README.md#try-a-websocket). Compare the new line and ID on both connections. Disconnect, append two lines with HTTP, and send the earlier SSE ID in the first WebSocket message. Check the two missing revisions, then publish over the socket and reconnect over SSE from the preceding ID. Both directions must use the same generation. Repeat after nine missed lines and expect a snapshot.
 
-The [adapter tests](ws/socket_tests.blood) exercise partial frames, split UTF-8, masking, control messages, per-message and output bounds, stalled writes, heartbeat expiry and a real loopback socket. The [consumer tests](examples/events/events_tests.blood) switch transports using the last applied ID. For a browser app, check cursor movements in two contexts, force one connection to close without reloading the document, and compare the resumed view with the other client's state.
+The [adapter tests](ws/socket_tests.blood) exercise partial frames, split UTF-8, masking, control messages, per-message and output bounds, stalled writes, heartbeat expiry and a real loopback socket. The write deadline test models a blocked write and checks that a buffered command can reach the application one millisecond before the deadline and is refused at the deadline.
+
+For a real stall, pause one reader after its snapshot. Publish until the server has unsent bytes for that reader, then stop. Check that the other reader has every update and the paused socket closes without another publication. Resume from its last fully applied ID. Check the exact missing suffix or a replacement snapshot if the gap exceeds the retained window. Verify that every subscription and queued byte is released on disconnect.
+
+The [consumer tests](examples/events/events_tests.blood) switch transports using the last applied ID. For a browser app, check cursor movements in two contexts, force one connection to close without reloading the document, and compare the resumed view with the other client's state.
 
 ## Performance
 

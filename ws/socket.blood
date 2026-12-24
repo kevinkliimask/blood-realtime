@@ -27,9 +27,13 @@ priv fn enqueue(mut f: Frames, opcode: u8, data: [u8]) fails { realtime.Error } 
     http.ws_encode_frame_into(mut f.tx, true, opcode, data, .None)
 }
 
-priv fn heartbeat(mut f: Frames, now: u64) fails { realtime.Error } {
+priv fn check_deadlines(f: Frames, now: u64) fails { realtime.Error } {
     if now >= f.expires { fail .Closed }
     if f.stalled_until is .Some(deadline) && now >= deadline { fail .Closed }
+}
+
+priv fn heartbeat(mut f: Frames, now: u64) fails { realtime.Error } {
+    check_deadlines(f, now)?
     if now >= f.ping_at {
         enqueue(mut f, http.WS_OPCODE_PING, "")?
         f.ping_at = now + 5_000
@@ -104,9 +108,10 @@ priv fn read(fd: std.os.Fd, mut f: Frames) -> bool needs { std.sys.Net } fails {
 
 /// Read at most one socket chunk and process up to eight frames. None means try
 /// again on the next tick. A returned message is UTF-8 text, still untrusted.
+/// Both deadlines apply before delivering even a previously buffered command.
 pub fn Socket.receive(mut s: Socket, now_ms: u64) -> Option<str>
     needs { std.sys.Net } fails { realtime.Error } {
-    if now_ms >= s.state.expires { fail .Closed }
+    check_deadlines(s.state, now_ms)?
     let fetched = false
     for _ in 0u64..8u64 {
         match http.ws_decode_frame(s.state.rx, INBOUND) {

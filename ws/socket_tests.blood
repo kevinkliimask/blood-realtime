@@ -64,6 +64,36 @@ test "a stalled writer detaches even if pongs keep arriving" {
     assert (try heartbeat(mut f, 10_000)) is .Err(.Closed)
 }
 
+priv fn loopback() -> (std.os.Fd, std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    let listener = http.listen(0)?
+    defer std.sys.Net.close_quiet(move listener)
+    let port = std.sys.Net.local_port(listener)?
+    let client = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+    errdefer std.sys.Net.close_quiet(move client)
+    let fd = std.sys.Net.accept(listener)?
+    errdefer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.set_nonblocking(fd, true)?
+    (move client, move fd)
+}
+
+test "a stalled socket stops delivering commands at the write deadline" {
+    provide { std.sys.Host } {
+        let (client, fd) = loopback()?
+        defer std.sys.Net.close_quiet(move client)
+        let key: [u8; 4] = [1, 2, 3, 4]
+        let rx = http.ws_encode_frame(true, 1, "before", .Some(key))
+        http.ws_encode_frame_into(mut rx, true, 1, "late", .Some(key))
+        let server = Socket { fd, state: frames(move rx, 0) }
+        defer server.close()
+        // Model a blocked write without depending on the host's TCP buffer size.
+        server.queue("pending")?
+        track_write(mut server.state, server.pending_bytes(), 0)
+        assert server.receive(9_999)? == .Some("before")
+        assert (try server.receive(10_000)) is .Err(.Closed)
+        assert (try server.flush(10_000)) is .Err(.Closed)
+    }
+}
+
 test "partial writes keep the unsent suffix and restart the stall deadline" {
     let f = frames(std.bytes.Bytes.new(), 0)
     enqueue(mut f, 1, "final")?
@@ -79,17 +109,12 @@ test "partial writes keep the unsent suffix and restart the stall deadline" {
 
 test "a pipelined cursor and a later text message use the same loopback socket" {
     provide { std.sys.Host } {
-        let listener = http.listen(0)?
-        defer std.sys.Net.close_quiet(move listener)
-        let port = std.sys.Net.local_port(listener)?
-        let client = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+        let (client, fd) = loopback()?
         defer std.sys.Net.close_quiet(move client)
-        let fd = std.sys.Net.accept(listener)?
         let key: [u8; 4] = [1, 2, 3, 4]
         let rx = http.ws_encode_frame(true, 1, "7:1", .Some(key))
         let server = Socket { fd, state: frames(move rx, 0) }
         defer server.close()
-        std.sys.Net.set_nonblocking(server.fd, true)?
         assert server.receive(0)? == .Some("7:1")
         assert server.receive(0)?.is_none()
         let input = http.ws_encode_frame(true, 1, "next", .Some(key))
