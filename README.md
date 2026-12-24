@@ -167,6 +167,12 @@ Event data is JSON. IDs contain two unsigned decimal integers, `stream:revision`
 
 The adapter caps each encoded JSON value at 65,456 bytes, leaving space for framing in the 65,536-byte socket queue. Bound application inputs before encoding. A stalled write times out after 10 seconds. An idle stream receives a comment heartbeat every 5 seconds. A full socket queue disconnects that viewer. Size the hub's payload limit and the application's snapshot to fit, and bound any batches the application holds outside the hub.
 
+### Revoke access during replay
+
+Under the same owner that handles joins, deny the principal in the access policy and call `hub.revoke(principal, feed)` for each affected feed. The policy blocks reconnects even with a valid ID. Revocation removes every matching subscription and its unread work. Other readers keep their positions.
+
+The application still owns any initial snapshot or frame it has already taken from the hub. Drop those frames, remove the affected streams from the delivery loop and keep their full `http.ConnId` values. Close them with `reactor.close_stream_sockets` before the next write. A slot number alone can refer to a new connection. Bytes already handed to the network may still arrive. Restoring access allows a fresh subscription without reviving an old one.
+
 ### Apply ordered events in a browser
 
 Serve [cursor.mjs](client/cursor.mjs) with your app as a JavaScript module. It has no dependencies. Keep a cursor per ordered feed and start with `null` on a fresh page. The following example tracks the last eight lines from the log server on the same origin.

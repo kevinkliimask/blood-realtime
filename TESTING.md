@@ -17,6 +17,7 @@ Test what the subscriber can observe. Keep a test when it catches a plausible re
 | Check shared wire IDs, replay authorization and budgets | `.tools/blood test src/follow_tests.blood` |
 | Check ordered JavaScript cursors with Node | `make client` |
 | Check SSE framing, limits and recovery | `.tools/blood test sse/stream_tests.blood` |
+| Revoke two readers during SSE replay | `.tools/blood test -k 'revocation during SSE replay'` |
 | Exercise delivery under pressure | `.tools/blood test src/delivery_tests.blood` |
 | Reproduce one seed | `.tools/blood test -k 'retained suffix' --seed 17` |
 | Run normal checks | `make verify` |
@@ -61,6 +62,8 @@ The [HTTP tests](examples/events/events_tests.blood) exercise the same routes an
 For a socket check, follow the server instructions with two subscribers. Stop one after the first update, then append two lines. Reconnect with the saved ID and compare both streams. Append nine more lines while disconnected and retry the old ID. Expect a single snapshot containing the last eight accepted lines, followed by new updates. Stop and restart the server, then present the previous ID and verify an empty snapshot with a different generation.
 
 For a live host, follow the same ordered feed in two browser profiles. Compare the rendered line numbers and final state against an independent raw stream reader. Deny a third principal even with a valid copied ID. Cut a connection during publication and verify that the browser's automatic retry resumes the retained suffix. Reload and verify a fresh snapshot. Check for idle heartbeat comments, abort the requests and confirm that all reader counts and pending bytes return to zero.
+
+To test revocation, open two tabs for one principal and keep an independent reader connected. Resume both tabs from inside the retained window. Once each has received part of the replay, revoke access while both still have unread events. Verify both streams close, a copied ID and a fresh snapshot request are denied, and the other reader sees every later publication. Check unsent snapshots separately. After restoring access, reuse a connection slot with a new generation and deliver the old close callback. The new reader must remain connected.
 
 For a mixed stream, move a pointer several times between edits. Check the raw event block for an omitted `id` field. An empty `id:` would clear the browser's resume position. Reconnect after the signal, confirm that the next edit arrives in order and verify that an expired pointer disappears.
 

@@ -45,6 +45,54 @@ test "neither an event id nor snapshot fallback bypasses access" {
     }
 }
 
+priv layer WithReviewer: realtime.Access {
+    fn allows(principal: u64, channel: u64, action: realtime.Action) -> bool {
+        if channel != 10 { return false }
+        if principal == 1 { return true }
+        principal == 2 && action != realtime.Action.Publish && action != realtime.Action.Presence
+    }
+}
+
+test "revocation during SSE replay drops both tabs and preserves the other reader" {
+    provide { WithReviewer, std.sys.Clock.Fixed } {
+        let hub = realtime.Hub.new(realtime.Limits { capacity: 4, max_payload_bytes: 64 })?
+        let feed = hub.open<str>(10, 7, .Ordered)?
+        for line in ["A", "B", "C"] { let _ = hub.publish(1, feed, line)? }
+        let a = http.ConnId { slot: 1, gen: 1 }
+        let b = http.ConnId { slot: 2, gen: 1 }
+        let c = http.ConnId { slot: 3, gen: 1 }
+        let (first, _) = connect(mut hub, feed, 2, a, "7:0", "ABC")?
+        let (second, _) = connect(mut hub, feed, 2, b, "7:1", "ABC")?
+        let (other, _) = connect(mut hub, feed, 1, c, "7:3", "ABC")?
+        let .Some(one) = first.next(mut hub)? else { fail NotFound {} }
+        let .Some(two) = second.next(mut hub)? else { fail NotFound {} }
+        assert one.frame.id == "7:1" && two.frame.id == "7:2"
+        assert hub.pending_bytes() > 0
+        provide { Readers } {
+            hub.revoke(2, feed)
+            assert hub.subscriptions() == 1 && hub.pending_bytes() == 0
+            let _ = hub.publish(1, feed, "D")?
+            assert (try first.next(mut hub)) is .Err(.Denied)
+            assert (try second.next(mut hub)) is .Err(.Denied)
+            for last in [one.frame.id, two.frame.id, "7:4", "6:0", ""] {
+                assert (try connect(mut hub, feed, 2, a, last, "ABCD")) is .Err(.Denied)
+            }
+            let .Some(live) = other.next(mut hub)? else { fail NotFound {} }
+            assert live.conn == c && live.frame.id == "7:4" && std.json.decode<str>(live.frame.data)? == "D"
+        }
+        // Restoring access requires a new subscription, even on a reused slot.
+        let fresh = http.ConnId { slot: 1, gen: 2 }
+        let (back, _) = connect(mut hub, feed, 2, fresh, "7:2", "ABCD")?
+        first.close(mut hub)
+        second.close(mut hub)
+        let .Some(next) = back.next(mut hub)? else { fail NotFound {} }
+        assert next.conn == fresh && next.frame.id == "7:3"
+        other.close(mut hub)
+        back.close(mut hub)
+        assert hub.subscriptions() == 0 && hub.pending_bytes() == 0
+    }
+}
+
 test "idle expiry requires a fresh snapshot and lag closes the stream" {
     provide { Readers, std.sys.Clock.Test } {
         let hub = realtime.Hub.new(realtime.Limits { capacity: 1, max_payload_bytes: 64, max_age_ns: 10 })?
