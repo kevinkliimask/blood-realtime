@@ -17,6 +17,7 @@ priv layer Readers: realtime.Access {
 priv struct Viewer {
     priv stream: realtime.sse.Stream<str>,
     priv first: Option<http.SseDelivery>,
+    priv blocked: bool = false,
 }
 
 priv struct Log {

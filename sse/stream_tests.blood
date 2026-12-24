@@ -93,6 +93,39 @@ test "revocation during SSE replay drops both tabs and preserves the other reade
     }
 }
 
+test "blocked SSE reader loses registration on the last write and recovers without another publish" {
+    provide { Readers, std.sys.Clock.Fixed } {
+        let hub = realtime.Hub.new(realtime.Limits { capacity: 2, max_payload_bytes: 64 })?
+        let feed = hub.open<str>(10, 7, .Ordered)?
+        let a = http.ConnId { slot: 1, gen: 1 }
+        let b = http.ConnId { slot: 2, gen: 1 }
+        let (slow, _) = connect(mut hub, feed, 1, a, "7:0", "")?
+        let (fast, _) = connect(mut hub, feed, 1, b, "7:0", "")?
+        for line in ["A", "B"] {
+            let _ = hub.publish(1, feed, line)?
+            assert slow.registered(hub)
+            let .Some(d) = fast.next(mut hub)? else { fail NotFound {} }
+            assert d.conn == b && std.json.decode<str>(d.frame.data)? == line
+        }
+        assert hub.pending_bytes() > 0
+        let _ = hub.publish(1, feed, "C")?
+        assert !slow.registered(hub) && fast.registered(hub)
+        let .Some(last) = fast.next(mut hub)? else { fail NotFound {} }
+        assert last.conn == b && last.frame.id == "7:3" && std.json.decode<str>(last.frame.data)? == "C"
+        assert hub.pending_bytes() == 0
+        let fresh = http.ConnId { slot: 1, gen: 2 }
+        let (back, initial) = connect(mut hub, feed, 1, fresh, "7:0", "ABC")?
+        slow.close(mut hub)
+        let .Some(d) = initial else { fail NotFound {} }
+        assert d.conn == fresh && d.frame.event == "snapshot" && d.frame.id == "7:3"
+        assert std.json.decode<str>(d.frame.data)? == "ABC"
+        assert back.registered(hub) && back.next(mut hub)?.is_none()
+        fast.close(mut hub)
+        back.close(mut hub)
+        assert !back.registered(hub) && hub.subscriptions() == 0
+    }
+}
+
 test "idle expiry requires a fresh snapshot and lag closes the stream" {
     provide { Readers, std.sys.Clock.Test } {
         let hub = realtime.Hub.new(realtime.Limits { capacity: 1, max_payload_bytes: 64, max_age_ns: 10 })?

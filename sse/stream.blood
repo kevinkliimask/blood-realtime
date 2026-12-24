@@ -38,6 +38,12 @@ pub fn connect<T: std.Json, S: std.Json>(mut hub: realtime.Hub, feed: realtime.F
     (stream, .Some(http.SseDelivery { conn, frame }))
 }
 
+/// Check a blocked reader without consuming an event. Call hub.expire() on idle
+/// ticks first. Registration neither authorizes a read nor confirms receipt.
+pub fn Stream.registered<T>(s: Stream<T>, hub: realtime.Hub) -> bool {
+    hub.registered(s.sub)
+}
+
 /// Dequeue one event. On failure close the connection so the browser can recover.
 pub fn Stream.next<T: std.Json>(s: Stream<T>, mut hub: realtime.Hub) -> Option<http.SseDelivery>
     needs { realtime.Access, std.sys.Clock } fails { realtime.Error } {

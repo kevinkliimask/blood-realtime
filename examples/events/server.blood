@@ -10,6 +10,12 @@ priv fn drain(mut log: Log) -> Batch needs { realtime.Access, std.sys.Clock } {
     let batch = Batch {}
     log.hub.expire()
     for v in mut log.viewers {
+        // Eviction can happen on the final publish, while the socket is still blocked.
+        if !v.stream.registered(log.hub) {
+            batch.closed.push(v.stream.conn)
+            continue
+        }
+        if v.blocked { continue }
         if std.mem.take(mut v.first) is .Some(frame) { batch.frames.push(move frame) }
         for _ in 0u64..WINDOW {
             let result = try v.stream.next(mut log.hub)
@@ -45,7 +51,12 @@ priv fn serve(state: std.sync.Mutex<Log>, incoming: std.sync.Channel<http.Detach
         let now = dates.now()
         reactor.dispatch_exchange_sockets(sockets, router, session, now)?
         drive_peers(mut peers, incoming, state, now.ms)
-        let batch = std.sync.Mutex.with<Log, Batch>(state, |mut log: Log| -> Batch { drain(mut log) })
+        let batch = std.sync.Mutex.with<Log, Batch>(state, |mut log: Log| -> Batch {
+            for v in mut log.viewers {
+                v.blocked = reactor.stream_queued(v.stream.conn).unwrap_or(0) > 0
+            }
+            drain(mut log)
+        })
         for id in batch.closed { let _ = reactor.close_stream_sockets(sockets, id) }
         for frame in batch.frames {
             if !realtime.sse.send(mut reactor, sockets, frame, now.ms) {

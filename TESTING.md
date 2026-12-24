@@ -18,6 +18,7 @@ Test what the subscriber can observe. Keep a test when it catches a plausible re
 | Check ordered JavaScript cursors with Node | `make client` |
 | Check SSE framing, limits and recovery | `.tools/blood test sse/stream_tests.blood` |
 | Revoke two readers during SSE replay | `.tools/blood test -k 'revocation during SSE replay'` |
+| Evict a blocked SSE reader on the last write and recover without a new event | `.tools/blood test -k 'blocked SSE'` |
 | Exercise delivery under pressure | `.tools/blood test src/delivery_tests.blood` |
 | Reproduce one seed | `.tools/blood test -k 'retained suffix' --seed 17` |
 | Run normal checks | `make verify` |
