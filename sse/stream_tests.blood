@@ -153,23 +153,15 @@ test "idle expiry requires a fresh snapshot and lag closes the stream" {
     }
 }
 
-test "an oversized snapshot never leaves a registered reader" {
-    provide { Readers, std.sys.Clock.Fixed, Monotonic } {
-        let hub = realtime.Hub.new(realtime.Limits { capacity: 1, max_payload_bytes: 64 })?
-        let feed = hub.open<str>(10, 7, .Ordered)?
-        let conn = http.ConnId { slot: 2, gen: 1 }
-        let large = std.text.repeat("X", 65_536)
-        assert (try connect(mut hub, feed, 1, conn, "", large)) is .Err(.PayloadTooLarge)
-        assert hub.subscriptions() == 0
-    }
-}
-
 test "the longest cursor stays exact on the wire and the frame fits the socket budget" {
     provide { Readers, std.sys.Clock.Fixed, Monotonic } {
         let hub = realtime.Hub.new(realtime.Limits { capacity: 1, max_payload_bytes: 65_536 })?
         let feed = hub.open<str>(10, std.u64.MAX, .Ordered)?
         let conn = http.ConnId { slot: 2, gen: 1 }
         let max_id = realtime.Cursor { stream: std.u64.MAX, revision: std.u64.MAX }.id()
+        let oversized = std.text.repeat("B", 65_455)
+        assert (try connect(mut hub, feed, 1, conn, "", oversized)) is .Err(.PayloadTooLarge)
+        assert hub.subscriptions() == 0
         let text = std.text.repeat("A", 65_454)
         let (live, first) = connect(mut hub, feed, 1, conn, "", text)?
         let .Some(d) = first else { fail NotFound {} }
@@ -178,7 +170,7 @@ test "the longest cursor stays exact on the wire and the frame fits the socket b
         http.sse_event(mut wire, d.frame.event, max_id, d.frame.data)
         assert wire.len() <= 65_536
         assert wire.to_str()? == "event: snapshot\nid: $max_id\ndata: ${d.frame.data}\n\n"
-        let _ = hub.publish(1, feed, std.text.repeat("B", 65_455))?
+        let _ = hub.publish(1, feed, oversized)?
         assert (try live.next(mut hub)) is .Err(.PayloadTooLarge)
         assert hub.subscriptions() == 0
     }

@@ -55,15 +55,6 @@ test "a pong extends the deadline and a peer close is echoed once" {
     assert (try enqueue(mut f, 1, "late")) is .Err(.Closed)
 }
 
-test "a stalled writer detaches even if pongs keep arriving" {
-    let f = frames(std.bytes.Bytes.new(), 0)
-    enqueue(mut f, 1, "final")?
-    track_write(mut f, f.tx.len(), 0)
-    assert accept(mut f, client(10, true, ""), 9_000)?.is_none()
-    track_write(mut f, f.tx.len(), 9_000)
-    assert (try heartbeat(mut f, 10_000)) is .Err(.Closed)
-}
-
 priv fn loopback() -> (std.os.Fd, std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
     let listener = http.listen(0)?
     defer std.sys.Net.close_quiet(move listener)
@@ -81,7 +72,9 @@ test "a stalled socket stops delivering commands at the write deadline" {
         let (client, fd) = loopback()?
         defer std.sys.Net.close_quiet(move client)
         let key: [u8; 4] = [1, 2, 3, 4]
-        let rx = http.ws_encode_frame(true, 1, "before", .Some(key))
+        // Even a fresh pong cannot renew a stalled write.
+        let rx = http.ws_encode_frame(true, 10, "", .Some(key))
+        http.ws_encode_frame_into(mut rx, true, 1, "before", .Some(key))
         http.ws_encode_frame_into(mut rx, true, 1, "late", .Some(key))
         let server = Socket { fd, state: frames(move rx, 0) }
         defer server.close()
@@ -89,6 +82,7 @@ test "a stalled socket stops delivering commands at the write deadline" {
         server.queue("pending")?
         track_write(mut server.state, server.pending_bytes(), 0)
         assert server.receive(9_999)? == .Some("before")
+        track_write(mut server.state, server.pending_bytes(), 9_999)
         assert (try server.receive(10_000)) is .Err(.Closed)
         assert (try server.flush(10_000)) is .Err(.Closed)
     }
