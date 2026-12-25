@@ -57,7 +57,7 @@ test('SSE keeps native retries, detects inherited IDs and requires a fresh snaps
   const retry = Events.latest
   retry.emit('update', '9:2', 2)
   assert.equal(retry.readyState, Events.CLOSED)
-  t.mock.timers.tick(1000)
+  t.mock.timers.tick(2000)
   Events.latest.emit('snapshot', '10:0', [])
   first.emit('snapshot', '9:2', [1, 2])
   assert.deepEqual(applied, [[], 1, []])
@@ -102,7 +102,7 @@ test('WebSocket resumes applied edits only and resets after a failed application
   second.emit('update', '7:5', 'bad')
   assert.equal(stream.cursor.id, '7:4')
   assert.deepEqual(seen, ['board', 'edit', 'mouse'])
-  t.mock.timers.tick(1000)
+  t.mock.timers.tick(2000)
   await Promise.resolve()
   Socket.latest.onopen()
   assert.equal(Socket.latest.sent[0].last, '')
@@ -179,4 +179,59 @@ test('a rejected async update leaves the last applied cursor intact', t => {
   assert.equal(stream.cursor.id, '7:0')
   assert.equal(first.readyState, Events.CLOSED)
   stream.close()
+})
+
+test('WebSocket retries grow with jitter until an ordered event is applied', async t => {
+  globalThis.WebSocket = Socket
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const random = t.mock.method(Math, 'random', () => 0.5)
+  const stream = socketStream('/live', {
+    onSnapshot() {}, onUpdate() {}, signals: { status() {} }
+  })
+  async function retryAfter(ms) {
+    const current = Socket.latest
+    current.onclose()
+    t.mock.timers.tick(ms - 1)
+    await Promise.resolve()
+    assert.equal(Socket.latest, current)
+    t.mock.timers.tick(1)
+    await Promise.resolve()
+    assert.notEqual(Socket.latest, current)
+    Socket.latest.onopen()
+  }
+  await retryAfter(750)
+  Socket.latest.emit('status', undefined, 'ready')
+  for (const delay of [1500, 3000, 6000, 12000, 22500, 22500]) await retryAfter(delay)
+  Socket.latest.emit('snapshot', '2:0', [])
+  random.mock.mockImplementation(() => 0)
+  await retryAfter(500)
+  stream.close()
+})
+
+test('SSE application failures back off across new sources and reset after recovery', t => {
+  globalThis.EventSource = Events
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.mock.method(Math, 'random', () => 0)
+  const stream = eventStream('/events', { retryMs: 100, onSnapshot() {}, onUpdate() {} })
+  function failAfter(ms) {
+    const current = Events.latest
+    current.emit('snapshot', 'invalid', [])
+    t.mock.timers.tick(ms - 1)
+    assert.equal(Events.latest, current)
+    t.mock.timers.tick(1)
+    assert.notEqual(Events.latest, current)
+  }
+  failAfter(50)
+  failAfter(100)
+  Events.latest.emit('snapshot', '2:1', [])
+  failAfter(50)
+  stream.close()
+})
+
+test('invalid retry ceilings fail before connecting', () => {
+  for (const retryMs of [0, -1, 0.5, 30001, Infinity, NaN]) {
+    const options = { retryMs, onSnapshot() {}, onUpdate() {} }
+    assert.throws(() => eventStream('/events', options), RangeError)
+    assert.throws(() => socketStream('/live', options), RangeError)
+  }
 })

@@ -32,6 +32,7 @@ interface StreamOptions<Snapshot, Update, Signals> {
   validateUpdate?: (data: Update, id: string, current: Cursor) => void
   signals?: SignalHandlers<Signals>
   onRetry?: (error?: unknown) => void
+  /** Initial retry ceiling in milliseconds (1–30000, default 1000). */
   retryMs?: number
 }
 
@@ -89,6 +90,24 @@ function synchronous<T>(result: T): T {
   return result
 }
 
+// Each subscription owns its retry window. A successful handshake alone does
+// not prove the server can deliver a usable snapshot or update.
+function backoff(initial = 1000) {
+  const limit = 30_000
+  if (!Number.isInteger(initial) || initial < 1 || initial > limit) {
+    throw new RangeError('retryMs must be an integer from 1 to 30000')
+  }
+  let ceiling = initial
+  return {
+    next() {
+      const delay = Math.ceil(ceiling * (1 + Math.random()) / 2)
+      ceiling = Math.min(limit, ceiling * 2)
+      return delay
+    },
+    reset() { ceiling = initial }
+  }
+}
+
 // A failed application keeps the previous cursor for display and stale snapshot
 // checks. Only a snapshot can make that view resumable again.
 function ordered<S, U, Signals>(options: StreamOptions<S, U, Signals>, previous: Cursor | null = null) {
@@ -112,17 +131,18 @@ function ordered<S, U, Signals>(options: StreamOptions<S, U, Signals>, previous:
         const handler = handlers.get(event)
         if (!handler) throw new TypeError('Unknown signal')
         synchronous(handler(data, cursor))
-        return
+        return false
       }
       const base = event === 'snapshot' ? cursor ?? previous : cursor
       const next = nextCursor(base, event, id)
       // An SSE frame with no id inherits the previous ID, even on a new update.
       if (event === 'update' && cursor) synchronous(validateUpdate?.(data as U, id, cursor))
-      if (!next) return
+      if (!next) return false
       Object.freeze(next)
       if (event === 'snapshot') synchronous(onSnapshot(data as S, next))
       else synchronous(onUpdate(data as U, next))
       cursor = next
+      return true
     }
   }
 }
@@ -132,6 +152,7 @@ export function eventStream<Snapshot = unknown, Update = unknown, Signals = Reco
   url: string | URL, options: EventStreamOptions<Snapshot, Update, Signals>
 ): Subscription {
   let feed = ordered(options)
+  const retries = backoff(options.retryMs)
   const names = ['snapshot', 'update', ...Object.keys(options.signals ?? {})]
   let source: EventSource | null
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -161,12 +182,12 @@ export function eventStream<Snapshot = unknown, Update = unknown, Signals = Reco
       if (source !== current || current.readyState !== EventSource.OPEN) return
       try {
         if (!(event instanceof MessageEvent)) throw new TypeError('Expected an SSE message')
-        feed.receive(event.type, event.lastEventId, JSON.parse(event.data))
+        if (feed.receive(event.type, event.lastEventId, JSON.parse(event.data))) retries.reset()
       } catch (error) {
         if (source !== current) return
         disconnect()
         feed = ordered(options, feed.cursor)
-        timer = setTimeout(connect, options.retryMs ?? 1000)
+        timer = setTimeout(connect, retries.next())
         options.onRetry?.(error)
       }
     }
@@ -194,6 +215,7 @@ export function socketStream<Snapshot = unknown, Update = unknown, Signals = Rec
   url: string | URL, options: SocketStreamOptions<Snapshot, Update, Signals>
 ): SocketSubscription<Command> {
   let feed = ordered(options)
+  const retries = backoff(options.retryMs)
   let socket: WebSocket | null
   let timer: ReturnType<typeof setTimeout> | undefined
   let refresh: AbortController | undefined
@@ -218,7 +240,7 @@ export function socketStream<Snapshot = unknown, Update = unknown, Signals = Rec
       } catch (cause) {
         if (!attempt.signal.aborted) retry(cause)
       }
-    }, options.retryMs ?? 1000)
+    }, retries.next())
     options.onRetry?.(error)
   }
 
@@ -241,7 +263,7 @@ export function socketStream<Snapshot = unknown, Update = unknown, Signals = Rec
       if (socket !== current) return
       try {
         const { event, id, data } = JSON.parse(message.data)
-        feed.receive(event, id, data)
+        if (feed.receive(event, id, data)) retries.reset()
       } catch (error) {
         if (socket !== current) return
         feed = ordered(options, feed.cursor)

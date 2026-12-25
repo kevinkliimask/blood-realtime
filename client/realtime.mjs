@@ -41,6 +41,23 @@ function synchronous(result) {
     }
     return result;
 }
+// Each subscription owns its retry window. A successful handshake alone does
+// not prove the server can deliver a usable snapshot or update.
+function backoff(initial = 1000) {
+    const limit = 30_000;
+    if (!Number.isInteger(initial) || initial < 1 || initial > limit) {
+        throw new RangeError('retryMs must be an integer from 1 to 30000');
+    }
+    let ceiling = initial;
+    return {
+        next() {
+            const delay = Math.ceil(ceiling * (1 + Math.random()) / 2);
+            ceiling = Math.min(limit, ceiling * 2);
+            return delay;
+        },
+        reset() { ceiling = initial; }
+    };
+}
 // A failed application keeps the previous cursor for display and stale snapshot
 // checks. Only a snapshot can make that view resumable again.
 function ordered(options, previous = null) {
@@ -65,7 +82,7 @@ function ordered(options, previous = null) {
                 if (!handler)
                     throw new TypeError('Unknown signal');
                 synchronous(handler(data, cursor));
-                return;
+                return false;
             }
             const base = event === 'snapshot' ? cursor ?? previous : cursor;
             const next = nextCursor(base, event, id);
@@ -73,19 +90,21 @@ function ordered(options, previous = null) {
             if (event === 'update' && cursor)
                 synchronous(validateUpdate?.(data, id, cursor));
             if (!next)
-                return;
+                return false;
             Object.freeze(next);
             if (event === 'snapshot')
                 synchronous(onSnapshot(data, next));
             else
                 synchronous(onUpdate(data, next));
             cursor = next;
+            return true;
         }
     };
 }
 /** Subscribe to named JSON events. Native EventSource owns normal retries. */
 export function eventStream(url, options) {
     let feed = ordered(options);
+    const retries = backoff(options.retryMs);
     const names = ['snapshot', 'update', ...Object.keys(options.signals ?? {})];
     let source;
     let timer;
@@ -118,14 +137,15 @@ export function eventStream(url, options) {
             try {
                 if (!(event instanceof MessageEvent))
                     throw new TypeError('Expected an SSE message');
-                feed.receive(event.type, event.lastEventId, JSON.parse(event.data));
+                if (feed.receive(event.type, event.lastEventId, JSON.parse(event.data)))
+                    retries.reset();
             }
             catch (error) {
                 if (source !== current)
                     return;
                 disconnect();
                 feed = ordered(options, feed.cursor);
-                timer = setTimeout(connect, options.retryMs ?? 1000);
+                timer = setTimeout(connect, retries.next());
                 options.onRetry?.(error);
             }
         }
@@ -151,6 +171,7 @@ export function eventStream(url, options) {
 /** Follow JSON {event, id, data} frames and resume with the last applied ID. */
 export function socketStream(url, options) {
     let feed = ordered(options);
+    const retries = backoff(options.retryMs);
     let socket;
     let timer;
     let refresh;
@@ -177,7 +198,7 @@ export function socketStream(url, options) {
                 if (!attempt.signal.aborted)
                     retry(cause);
             }
-        }, options.retryMs ?? 1000);
+        }, retries.next());
         options.onRetry?.(error);
     }
     function connect() {
@@ -204,7 +225,8 @@ export function socketStream(url, options) {
                 return;
             try {
                 const { event, id, data } = JSON.parse(message.data);
-                feed.receive(event, id, data);
+                if (feed.receive(event, id, data))
+                    retries.reset();
             }
             catch (error) {
                 if (socket !== current)

@@ -29,6 +29,7 @@ interface StreamOptions<Snapshot, Update, Signals> {
     validateUpdate?: (data: Update, id: string, current: Cursor) => void;
     signals?: SignalHandlers<Signals>;
     onRetry?: (error?: unknown) => void;
+    /** Initial retry ceiling in milliseconds (1–30000, default 1000). */
     retryMs?: number;
 }
 export interface EventStreamOptions<Snapshot, Update, Signals = Record<string, unknown>> extends StreamOptions<Snapshot, Update, Signals> {

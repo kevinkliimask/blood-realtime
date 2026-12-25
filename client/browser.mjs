@@ -25,7 +25,7 @@ await withEvents(async () => {
       window.sse = eventStream('/events', record(events))
       window.socket = socketStream('/live', {
         ...record(messages),
-        retryMs: 0,
+        retryMs: 1,
         beforeReconnect() { return window.resume.promise }
       })
     })
