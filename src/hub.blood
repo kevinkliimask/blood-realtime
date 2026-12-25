@@ -55,6 +55,8 @@ pub struct Hub {
     priv limits: Limits,
     priv last_stream: u64,
     priv last_id: u64,
+    // Eviction or retirement can leave this lower bound early, never late.
+    priv oldest_ns: u64,
     priv topics: Vec<Topic>,
     priv viewers: Vec<Viewer>,
 }
@@ -66,7 +68,7 @@ pub fn Hub.new(limits: Limits) -> Hub fails { Error } {
         || limits.max_per_viewer == 0 || limits.max_pending_bytes == 0 || limits.max_viewer_bytes == 0 {
         fail .InvalidLimits
     }
-    Hub { limits, last_stream: 0, last_id: 0, topics: [], viewers: [] }
+    Hub { limits, last_stream: 0, last_id: 0, oldest_ns: std.u64.MAX, topics: [], viewers: [] }
 }
 
 /// Use increasing, nonzero stream IDs. A retired generation cannot be reopened.
@@ -193,9 +195,12 @@ priv fn detach_behind(mut h: Hub, window: Window) {
 
 priv fn expire_at(mut h: Hub, now: u64) {
     let age = h.limits.max_age_ns
+    if now < h.oldest_ns || now - h.oldest_ns < age { return }
+    h.oldest_ns = std.u64.MAX
     for i in 0u64..h.topics.len() {
         let before = h.topics[i].history.window()
-        expire_history(mut h.topics[i].history, now, age)
+        let oldest = expire_history(mut h.topics[i].history, now, age)
+        h.oldest_ns = std.num.min(h.oldest_ns, oldest)
         let after = h.topics[i].history.window()
         if after.floor != before.floor { detach_behind(mut h, after) }
     }
@@ -279,6 +284,7 @@ pub fn Hub.publish<T: std.Json>(mut h: Hub, principal: u64, feed: Feed<T>, value
     let bytes = payload.len()
     validate_append(h.topics[i].history, bytes)?
     let cursor = append(mut h.topics[i].history, move payload, now)
+    h.oldest_ns = std.num.min(h.oldest_ns, now)
     let after = h.topics[i].history.window()
     if delivery == Delivery.Ordered && after.floor != before.floor {
         detach_behind(mut h, after)

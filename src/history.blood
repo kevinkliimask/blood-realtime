@@ -76,13 +76,14 @@ priv fn payload_at(h: History, offset: u64) -> view str from { h } {
     h.entries[offset % h.capacity].payload
 }
 
-// Keep the head across expiry. Free the retained bytes, including on idle feeds.
-priv fn expire_history(mut h: History, now: u64, max_age_ns: u64) {
+// Return the oldest remaining timestamp, or MAX for an empty history.
+priv fn expire_history(mut h: History, now: u64, max_age_ns: u64) -> u64 {
     while h.floor < h.head {
         let slot = h.floor % h.capacity
         let stored = h.entries[slot].stored_ns
-        if now < stored || now - stored < max_age_ns { break }
+        if now < stored || now - stored < max_age_ns { return stored }
         h.entries[slot].payload = ""
         h.floor += 1
     }
+    std.u64.MAX
 }

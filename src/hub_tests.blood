@@ -100,3 +100,30 @@ test "pending-byte pressure skips a large backlog and preserves later tabs" {
         assert hub.pending_bytes() == 0
     }
 }
+
+test "poll expires idle feeds without expiring a newer replacement" {
+    provide { Access.Local, std.sys.Clock.Test, Monotonic } {
+        let hub = Hub.new(Limits { capacity: 2, max_payload_bytes: 8, max_age_ns: 10 })?
+        let live = hub.open<str>(1, 1, .Latest)?
+        let log = hub.open<str>(2, 2, .Ordered)?
+        let idle = hub.join(1, log)?
+        let reader = hub.join(1, live)?
+        let slow = hub.join(1, live)?
+        let _ = hub.publish(1, live, "A")?
+        std.sys.Clock.Test.advance(std.time.nanos(2))
+        let _ = hub.publish(1, log, "B")?
+        std.sys.Clock.Test.advance(std.time.nanos(2))
+        let _ = hub.publish(1, live, "C")?
+        std.sys.Clock.Test.advance(std.time.nanos(6))
+        hub.expire()
+        assert hub.pending_bytes() == 9
+        std.sys.Clock.Test.advance(std.time.nanos(2))
+        let .Some(event) = hub.poll(1, reader)? else { fail NotFound {} }
+        assert event.value == "C" && !hub.registered(idle)
+        assert hub.pending_bytes() == 3 && hub.registered(slow)
+        std.sys.Clock.Test.advance(std.time.nanos(2))
+        hub.expire()
+        assert !hub.registered(slow) && hub.registered(reader)
+        assert hub.pending_bytes() == 0
+    }
+}
