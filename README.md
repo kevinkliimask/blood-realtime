@@ -1,4 +1,4 @@
-# Blood Realtime
+# <img src="docs/logo.png" width="40" height="40" align="top" alt=""> Blood Realtime
 
 [![Verify](https://github.com/kevinkliimask/blood-realtime/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kevinkliimask/blood-realtime/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/kevinkliimask/blood-realtime)](https://github.com/kevinkliimask/blood-realtime/releases/latest)
