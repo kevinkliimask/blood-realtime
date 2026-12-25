@@ -1,6 +1,6 @@
 BLOOD := .tools/blood
 
-.PHONY: verify setup test check lint style example extended bench client consumer
+.PHONY: verify setup test check lint style example extended bench client client-build consumer
 
 verify: style test check lint
 
@@ -13,8 +13,14 @@ test:
 consumer:
 	@./scripts/consumer
 
-client:
-	node --test client/*.test.mjs
+client/node_modules/.package-lock.json: client/package.json client/package-lock.json
+	npm --prefix client ci --ignore-scripts --no-audit --no-fund
+
+client-build: client/node_modules/.package-lock.json
+	npm --prefix client run build
+
+client: client/node_modules/.package-lock.json
+	@./scripts/client
 
 check:
 	$(BLOOD) check

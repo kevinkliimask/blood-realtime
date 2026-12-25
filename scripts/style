@@ -3,7 +3,7 @@
 set -eu
 export LC_ALL=C
 git ls-files --cached --others --exclude-standard -z -- \
-    '*.blood' '*.mjs' '*.md' '*.yml' '*.json' '.editorconfig' '.gitattributes' '.gitignore' Makefile 'scripts/*' |
+    '*.blood' '*.mts' '*.mjs' '*.md' '*.yml' '*.json' '.editorconfig' '.gitattributes' '.gitignore' Makefile 'scripts/*' |
     xargs -0 sh -ec '
         for file do
             [ -f "$file" ] || continue

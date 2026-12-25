@@ -1,0 +1,13 @@
+#!/bin/sh
+# Check both committed outputs without overwriting a stale or edited file.
+set -eu
+cd client
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+tsc=node_modules/.bin/tsc
+"$tsc" -p tsconfig.json --outDir "$tmp"
+for file in realtime.mjs realtime.d.mts; do
+    cmp "$tmp/$file" "$file" || { echo "Run make client-build to update client/$file" >&2; exit 1; }
+done
+"$tsc" --ignoreConfig --strict --noEmit --target es2022 --module nodenext types.test.mts
+node --test ./*.test.mjs

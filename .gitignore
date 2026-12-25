@@ -11,3 +11,4 @@
 /.agents/skills/blood
 /.local/
 /.DS_Store
+/client/node_modules/

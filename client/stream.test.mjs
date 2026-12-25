@@ -88,6 +88,7 @@ test('WebSocket resumes applied edits only and resets after a failed application
   first.emit('snapshot', '7:3', 'board')
   first.emit('update', '7:4', 'edit')
   first.emit('pointer', undefined, 'mouse')
+  assert.throws(() => stream.send(undefined), TypeError)
   first.bufferedAmount = 5
   assert.equal(stream.send('busy'), false)
   first.onclose()
@@ -144,4 +145,38 @@ test('closing from a failed handler cannot reopen the stream', t => {
   first.emit('snapshot', '9:0', [])
   t.mock.timers.tick(1000)
   assert.equal(Events.latest, first)
+})
+
+test('a promised greeting cannot silently join a different room', t => {
+  globalThis.WebSocket = Socket
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let failure
+  const stream = socketStream('/live', {
+    hello: async () => ({ room: 'blue' }),
+    onSnapshot() {}, onUpdate() {},
+    onRetry(error) { failure = error }
+  })
+  const socket = Socket.latest
+  socket.onopen()
+  assert.deepEqual(socket.sent, [])
+  assert.ok(failure instanceof TypeError)
+  stream.close()
+})
+
+test('a rejected async update leaves the last applied cursor intact', t => {
+  globalThis.EventSource = Events
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let failure
+  const stream = eventStream('/events', {
+    onSnapshot() {},
+    async onUpdate() { throw new Error('Rejected edit') },
+    onRetry(error) { failure = error }
+  })
+  const first = Events.latest
+  first.emit('snapshot', '7:0', [])
+  first.emit('update', '7:1', 'A')
+  assert.ok(failure instanceof TypeError)
+  assert.equal(stream.cursor.id, '7:0')
+  assert.equal(first.readyState, Events.CLOSED)
+  stream.close()
 })

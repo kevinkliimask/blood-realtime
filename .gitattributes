@@ -1,1 +1,4 @@
 * text=auto eol=lf
+client/realtime.mjs linguist-generated=true
+client/realtime.d.mts linguist-generated=true
+client/package-lock.json linguist-generated=true
