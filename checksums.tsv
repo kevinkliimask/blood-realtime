@@ -6,3 +6,7 @@ realtime.bench_fanout	11536
 realtime.bench_fanout_256	176656
 # Sixteen applications of the retained suffix 9..16.
 realtime.bench_reconnect	1600
+# The same 256 readers with 63 unrelated feeds.
+realtime.bench_fanout_64_feeds	176656
+# Each round n contributes 16*n + 20 from the decoded fields and revisions.
+realtime.bench_updates	9088

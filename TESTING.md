@@ -38,6 +38,8 @@ Run `make bench` for the in-process [benchmarks](src/bench_tests.blood). Each it
 | `publish` | Publish 32 strings of 1,024 bytes with no readers. |
 | `fanout` | Publish 32 short strings and poll 16 readers after each publish. |
 | `fanout_256` | Repeat `fanout` with 256 distinct viewers, the default subscription limit. |
+| `fanout_64_feeds` | Repeat `fanout_256` with 63 additional idle feeds. |
+| `updates` | Deliver 32 typed JSON edits in order. For every edit, publish four positions and read only the latest. |
 | `reconnect` | Resume 16 times from the retention floor and consume eight edits each time. |
 
 Run comparable builds on the same idle machine. Alternate baseline and candidate runs, keep input and sample counts fixed, and record the commit, Blood version, CPU, median, p95 and memory. Save raw results outside the checkout.
@@ -53,6 +55,8 @@ See Blood's [testing guide](https://github.com/anomalyco/blood/blob/v0.0.23/docs
 
 ## WebSocket soak
 
-Build with `make example`, then run `node scripts/soak.mjs` with Node 22+ and port 8787 free. Use `--full` for the [manual workflow](.github/workflows/soak.yml). The full run takes about 31 minutes. It uses eight clients and 1 KiB JSON values at 50 publications per second. After each drain, four readers replay an edit and four check a snapshot. Every received ID and payload must match.
+Build with `make example`, then run `node scripts/soak.mjs` with Node 22+ and port 8787 free. [CI](.github/workflows/ci.yml) runs this short test on Ubuntu for every push and pull request. The [manual workflow](.github/workflows/soak.yml) also runs `--full` for about 31 minutes.
+
+Both runs use eight clients and 1 KiB JSON values at 50 publications per second. After each drain, four readers replay an edit and four check a snapshot. Every received ID and payload must match.
 
 On Linux the runner samples server RSS each minute and checks that descriptor and thread counts return to baseline after each cycle. Compare memory across the four drains. RSS includes allocator overhead and cannot establish a leak bound.
