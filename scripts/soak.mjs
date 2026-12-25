@@ -1,18 +1,12 @@
 // Exercise the release server on loopback. Node 22+, no npm dependencies.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { readFileSync, readdirSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { createServer } from 'node:net'
+import { host, withEvents } from './events.mjs'
 
 const full = process.argv[2] === '--full'
-const host = '127.0.0.1:8787'
-const port = createServer().listen(8787, '127.0.0.1')
-await once(port, 'listening')
-await new Promise(resolve => port.close(resolve))
-const server = spawn('.local/events', { stdio: 'inherit' })
-const stopped = once(server, 'exit')
+let server
 const now = () => performance.now()
 const line = n => String(n).padStart(1022, 'x')
 let head = 0
@@ -96,20 +90,9 @@ async function cycle(count, warmup) {
   console.log({publishes: count, warmup, deliveries: count * readers.length, maxLag})
 }
 
-try {
-  const end = now() + 5000
-  for (;;) {
-    try {
-      const probe = await fetch('http://' + host + '/live', {headers: {Connection: 'close'}, signal: AbortSignal.timeout(1000)})
-      assert.equal(probe.status, 400)
-      await probe.text()
-      break
-    } catch (error) {
-      if (error.cause?.code !== 'ECONNREFUSED' || now() >= end) throw error
-      await sleep(25)
-    }
-  }
-  await sleep(100)
+await withEvents(async child => {
+  server = child
+  await sleep(250)
   const baseline = sample('initial')
   const short = full ? 500 : 50
   for (const [count, warmup] of [[short, 0], full ? [90000, 500] : [150, 50], [short, 0], [short, 0]]) {
@@ -118,7 +101,4 @@ try {
     assert.deepEqual(sample('drained'), baseline)
   }
   console.log('Verified four cycles through revision', head)
-} finally {
-  server.kill()
-  await stopped
-}
+})

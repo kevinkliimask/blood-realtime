@@ -64,6 +64,7 @@ priv layer Events(state: std.sync.Mutex<Log>, principal: u64, incoming: std.sync
         router.add_stream(.Get, "/events", 1)?
         router.add(.Post, "/lines", 2)?
         router.add_stream(.Get, "/live", 3)?
+        router.add(.Get, "/", 4)?
     }
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
@@ -72,6 +73,9 @@ priv layer Events(state: std.sync.Mutex<Log>, principal: u64, incoming: std.sync
         if host != "127.0.0.1:$PORT" { return .Reply(http.Response.status(403)) }
         if req.header("Origin") is .Some(origin) && origin != "http://$host" {
             return .Reply(http.Response.status(403))
+        }
+        if req.route_id == 4 {
+            return .Reply(http.Response.text(200, "Blood Realtime\nGET /events (SSE)\nGET /live (WebSocket)\nPOST /lines (text)\n"))
         }
         if req.route_id == 3 {
             if principal != 1 { return .Reply(http.Response.status(403)) }

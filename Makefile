@@ -1,6 +1,6 @@
 BLOOD := .tools/blood
 
-.PHONY: verify setup test check lint style example extended bench client client-build consumer
+.PHONY: verify setup test check lint style example extended bench client client-build consumer browser demo
 
 verify: style test check lint
 
@@ -21,6 +21,13 @@ client-build: client/node_modules/.package-lock.json
 
 client: client/node_modules/.package-lock.json
 	@./scripts/client
+
+demo: example
+	node examples/events/demo.mjs
+
+
+browser: example client
+	node client/browser.mjs
 
 check:
 	$(BLOOD) check

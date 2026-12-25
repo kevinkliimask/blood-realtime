@@ -19,5 +19,9 @@ jobs:
       - run: make setup
       - run: git diff --exit-code -- package.lock
       - run: make extended
+      - run: node examples/events/demo.mjs
       - run: make client
+      - name: Check both transports in Chrome
+        if: matrix.os == 'ubuntu-24.04'
+        run: node client/browser.mjs
       - run: make consumer
