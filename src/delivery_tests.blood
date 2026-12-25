@@ -144,5 +144,6 @@ test "rejoining a viewer keeps older readers first under byte pressure" {
         let .Some(a) = hub.poll(2, first)? else { fail NotFound {} }
         assert a.value == "A"
         assert (try hub.poll(1, second)) is .Err(.Closed)
+        assert hub.stats() == Stats { dropped_subscriptions: 2 }
     }
 }

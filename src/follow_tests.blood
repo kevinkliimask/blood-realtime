@@ -35,5 +35,9 @@ test "follow never turns a replay denial or a pending limit into a snapshot" {
         let .Some(event) = hub.poll(3, reader)? else { fail NotFound {} }
         assert event.value == "B" && event.cursor.id() == "7:2"
         hub.close(reader)
+        let (live, current) = hub.follow(1, feed, "7:2")?
+        assert current.is_none()
+        hub.close(live)
+        assert hub.stats() == Stats { snapshots: 1, replays: 1 }
     }
 }

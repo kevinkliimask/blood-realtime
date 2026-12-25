@@ -96,5 +96,6 @@ test "replaceable progress reserves only its newest value alongside ordered logs
         hub.close(lines)
         hub.close(resumed)
         assert hub.subscriptions() == 0 && hub.pending_bytes() == 0
+        assert hub.stats() == realtime.Stats { replays: 1, expired_events: 2 }
     }
 }

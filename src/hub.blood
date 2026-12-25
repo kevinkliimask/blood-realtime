@@ -45,9 +45,23 @@ priv struct Reader {
     priv replay_through: u64,
 }
 
+/// Cumulative counts for one hub. Counts saturate at u64.MAX.
+@derive(Copy, Eq, Show)
+pub struct Stats {
+    /// Tabs detached by history loss or pending-byte limits.
+    pub dropped_subscriptions: u64 = 0,
+    /// Successful resumes with a nonempty suffix.
+    pub replays: u64 = 0,
+    /// Successful follow calls that requested an initial snapshot.
+    pub snapshots: u64 = 0,
+    /// Retained events removed by the age limit.
+    pub expired_events: u64 = 0,
+}
+
 /// One application-owned set of feeds, viewers and pending deliveries.
 pub struct Hub {
     priv limits: Limits,
+    priv counts: Stats,
     priv last_stream: u64,
     priv last_id: u64,
     // Eviction or retirement can leave this lower bound early, never late.
@@ -64,8 +78,14 @@ pub fn Hub.new(limits: Limits) -> Hub fails { Error } {
         || limits.max_per_viewer == 0 || limits.max_pending_bytes == 0 || limits.max_viewer_bytes == 0 {
         fail .InvalidLimits
     }
-    Hub { limits, last_stream: 0, last_id: 0, oldest_ns: std.u64.MAX, topics: [], viewers: Map.new() }
+    Hub {
+        limits, counts: Stats {}, last_stream: 0, last_id: 0, oldest_ns: std.u64.MAX,
+        topics: [], viewers: Map.new(),
+    }
 }
+
+/// Read the counters without advancing time or resetting them.
+pub fn Hub.stats(h: Hub) -> Stats { h.counts }
 
 /// Use increasing, nonzero stream IDs. A retired generation cannot be reopened.
 pub fn Hub.open<T: std.Json>(mut h: Hub, channel: u64, stream: u64, delivery: Delivery)
@@ -185,10 +205,14 @@ pub fn Hub.close<T>(mut h: Hub, sub: Subscription<T>) {
 priv fn detach_behind(mut h: Hub, window: Window) {
     let viewers = h.viewers.values_view_mut()
     let empty = false
+    let dropped = 0u64
     for tabs in mut viewers {
+        let before = tabs.len()
         tabs.retain { r => r.seen.stream != window.stream || r.seen.revision >= window.floor }
+        dropped += before - tabs.len()
         if tabs.is_empty() { empty = true }
     }
+    h.counts.dropped_subscriptions = h.counts.dropped_subscriptions.saturating_add(dropped)
     if empty { remove_empty(mut h) }
 }
 
@@ -201,7 +225,10 @@ priv fn expire_at(mut h: Hub, now: u64) {
         let oldest = expire_history(mut h.topics[i].history, now, age)
         h.oldest_ns = std.num.min(h.oldest_ns, oldest)
         let after = h.topics[i].history.window()
-        if after.floor != before.floor { detach_behind(mut h, after) }
+        if after.floor != before.floor {
+            h.counts.expired_events = h.counts.expired_events.saturating_add(after.floor - before.floor)
+            detach_behind(mut h, after)
+        }
     }
 }
 
@@ -244,7 +271,9 @@ pub fn Hub.resume<T>(mut h: Hub, principal: u64, feed: Feed<T>, seen: Cursor) ->
     let bytes = 0u64
     let result = h.topics[i].history.replay(.Some(start)) { _, payload => bytes += payload.len() }
     if result is .Snapshot { fail .SnapshotRequired }
-    register(mut h, principal, feed, seen, bytes, head)?
+    let sub = register(mut h, principal, feed, seen, bytes, head)?
+    if result is .Replay { h.counts.replays = h.counts.replays.saturating_add(1) }
+    sub
 }
 
 priv fn register<T>(mut h: Hub, principal: u64, feed: Feed<T>, seen: Cursor, pending: u64,
@@ -310,7 +339,7 @@ priv fn enqueue(mut h: Hub, previous: Cursor, bytes: u64, delivery: Delivery) {
             }
         }
     }
-    let dropped = false
+    let dropped = 0u64
     for ready in [true, false] {
         if !ready && !lagging { break }
         for tabs in mut viewers {
@@ -328,7 +357,7 @@ priv fn enqueue(mut h: Hub, previous: Cursor, bytes: u64, delivery: Delivery) {
                 let tab = tabs[i]
                 if tab.seen.stream == previous.stream && (tab.seen == previous) == ready {
                     if tab.pending > available || bytes > available - tab.pending {
-                        dropped = true
+                        dropped += 1
                         continue
                     }
                     tab.pending += bytes
@@ -341,7 +370,10 @@ priv fn enqueue(mut h: Hub, previous: Cursor, bytes: u64, delivery: Delivery) {
             tabs.truncate(kept)
         }
     }
-    if dropped { remove_empty(mut h) }
+    if dropped > 0 {
+        h.counts.dropped_subscriptions = h.counts.dropped_subscriptions.saturating_add(dropped)
+        remove_empty(mut h)
+    }
 }
 
 /// Return one owned event. Closed means the caller must stop or reconnect.

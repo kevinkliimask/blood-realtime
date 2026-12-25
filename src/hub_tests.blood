@@ -40,6 +40,7 @@ test "an unread eviction detaches only the lagging tab" {
         let _ = hub.publish(1, feed, "A")?
         let _ = hub.publish(1, feed, "B")?
         assert hub.subscriptions() == 1
+        assert hub.stats() == Stats { dropped_subscriptions: 1 }
         assert (try hub.poll(1, slow)) is .Err(.Closed)
         for value in ["A", "B"] {
             let .Some(event) = hub.poll(1, fast)? else { fail NotFound {} }
@@ -89,6 +90,7 @@ test "pending-byte pressure skips a large backlog and preserves later tabs" {
 
         // The caught-up tab gets three bytes first. Only the shorter backlog fits.
         assert hub.pending_bytes() == 9
+        assert hub.stats() == Stats { dropped_subscriptions: 1 }
         assert (try hub.poll(1, slow)) is .Err(.Closed)
         assert hub.poll(1, idle)?.is_none()
         let .Some(latest) = hub.poll(1, ready)? else { fail NotFound {} }
@@ -125,5 +127,6 @@ test "poll expires idle feeds without expiring a newer replacement" {
         hub.expire()
         assert !hub.registered(slow) && hub.registered(reader)
         assert hub.pending_bytes() == 0
+        assert hub.stats() == Stats { expired_events: 2, dropped_subscriptions: 2 }
     }
 }

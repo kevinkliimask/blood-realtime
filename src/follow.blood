@@ -31,5 +31,7 @@ pub fn Hub.follow<T>(mut hub: Hub, principal: u64, feed: Feed<T>, last: str)
         }
     }
     let cursor = hub.snapshot_cursor(principal, feed)?
-    (hub.join(principal, feed)?, .Some(cursor))
+    let sub = hub.join(principal, feed)?
+    hub.counts.snapshots = hub.counts.snapshots.saturating_add(1)
+    (sub, .Some(cursor))
 }
