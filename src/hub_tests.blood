@@ -54,3 +54,21 @@ test "an unread eviction detaches only the lagging tab" {
         assert event.value == "C"
     }
 }
+
+test "caught-up tabs share remaining capacity without stealing another feed's bytes" {
+    provide { Access.Local, std.sys.Clock.Fixed, Monotonic } {
+        let hub = Hub.new(Limits { capacity: 2, max_payload_bytes: 8, max_pending_bytes: 6 })?
+        let log = hub.open<str>(1, 7, .Ordered)?
+        let other = hub.open<str>(2, 8, .Ordered)?
+        let first = hub.join(1, log)?
+        let second = hub.join(1, log)?
+        let reserved = hub.join(1, other)?
+        let _ = hub.publish(1, other, "A")?
+        let _ = hub.publish(1, log, "B")?
+        assert hub.pending_bytes() == 6
+        assert (try hub.poll(1, second)) is .Err(.Closed)
+        let .Some(a) = hub.poll(1, reserved)? else { fail NotFound {} }
+        let .Some(b) = hub.poll(1, first)? else { fail NotFound {} }
+        assert a.value == "A" && b.value == "B" && hub.pending_bytes() == 0
+    }
+}

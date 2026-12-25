@@ -276,13 +276,15 @@ pub fn Hub.publish<T: std.Json>(mut h: Hub, principal: u64, feed: Feed<T>, value
     expire_at(mut h, now)
     let delivery = h.topics[i].delivery
     let before = h.topics[i].history.window()
-    let cursor = append(mut h.topics[i].history, payload, now)?
+    let bytes = payload.len()
+    validate_append(h.topics[i].history, bytes)?
+    let cursor = append(mut h.topics[i].history, move payload, now)
     let after = h.topics[i].history.window()
     if delivery == Delivery.Ordered && after.floor != before.floor {
         detach_behind(mut h, after)
     }
     let previous = Cursor { stream: feed.stream, revision: before.head }
-    enqueue(mut h, previous, payload.len(), delivery)
+    enqueue(mut h, previous, bytes, delivery)
     cursor
 }
 
@@ -291,11 +293,15 @@ pub fn Hub.publish<T: std.Json>(mut h: Hub, principal: u64, feed: Feed<T>, value
 priv fn enqueue(mut h: Hub, previous: Cursor, bytes: u64, delivery: Delivery) {
     let remaining = h.limits.max_pending_bytes
     let per_viewer = h.limits.max_viewer_bytes
+    let lagging = false
     for v in mut h.viewers {
         for tab in mut v.tabs {
             if tab.seen.stream != previous.stream {
                 remaining -= tab.pending
-            } else if delivery == Delivery.Latest {
+                continue
+            }
+            if tab.seen != previous { lagging = true }
+            if delivery == Delivery.Latest {
                 // Supersede the old value without advancing the reader's cursor.
                 tab.pending = 0
                 tab.replay_through = 0
@@ -303,6 +309,7 @@ priv fn enqueue(mut h: Hub, previous: Cursor, bytes: u64, delivery: Delivery) {
         }
     }
     for ready in [true, false] {
+        if !ready && !lagging { break }
         for v in mut h.viewers {
             remaining -= enqueue_viewer(mut v, previous, bytes, ready, per_viewer, remaining)
         }
