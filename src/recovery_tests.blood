@@ -1,6 +1,8 @@
 namespace realtime
 
 test "a gap, foreign stream, future revision or first join needs a snapshot" {
+    let invalid = Window { stream: 0, floor: 0, head: 1 }
+    assert invalid.recover(.Some(Cursor { stream: 0, revision: 1 })) == Recovery.Snapshot
     let window = Window { stream: 7, floor: 40, head: 47 }
     assert window.recover(.None) == Recovery.Snapshot
     assert window.recover(.Some(Cursor { stream: 7, revision: 39 })) == Recovery.Snapshot

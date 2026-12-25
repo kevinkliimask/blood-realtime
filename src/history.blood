@@ -16,9 +16,10 @@ pub struct History {
     priv entries: Vec<Entry>,
 }
 
-/// Allocate slots on demand. Both slot storage and the maximum retained
-/// payload size must fit their byte counters.
+/// Use a nonzero stream ID. Slots grow on demand. Slot storage and retained
+/// payloads must fit their byte counters.
 pub fn History.new(stream: u64, capacity: u64, max_payload_bytes: u64) -> History fails { Error } {
+    if stream == 0 { fail .InvalidStream }
     validate_history(capacity, max_payload_bytes)?
     History { stream, capacity, max_payload_bytes, head: 0, floor: 0, entries: [] }
 }

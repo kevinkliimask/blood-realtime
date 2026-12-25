@@ -17,6 +17,7 @@ test "replay never visits payloads for a gap, a foreign stream or a current curs
 }
 
 test "limits and UTF-8 bytes are checked before changing the history" {
+    assert (try History.new(0, 1, 1)) is .Err(.InvalidStream)
     assert (try History.new(7, 0, 1)) is .Err(.InvalidLimits)
     assert (try History.new(7, 1, 0)) is .Err(.InvalidLimits)
     assert (try History.new(7, std.u64.MAX, 1)) is .Err(.InvalidLimits)

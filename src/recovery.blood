@@ -28,10 +28,11 @@ pub enum Recovery {
 }
 
 /// Call after authorizing the subscriber. A cursor conveys no access rights.
-/// A missing, foreign, expired or future position requires a fresh snapshot.
+/// A zero stream ID or a missing, foreign, expired or future cursor requires a snapshot.
 pub fn Window.recover(window: Window, cursor: Option<Cursor>) -> Recovery {
     let .Some(seen) = cursor else { return .Snapshot }
-    if seen.stream != window.stream || seen.revision < window.floor || seen.revision > window.head {
+    if window.stream == 0 || seen.stream != window.stream
+        || seen.revision < window.floor || seen.revision > window.head {
         return .Snapshot
     }
     if seen.revision == window.head { return .Live }
