@@ -45,11 +45,6 @@ priv struct Reader {
     priv replay_through: u64,
 }
 
-priv struct Viewer {
-    priv principal: u64,
-    priv tabs: Vec<Reader>,
-}
-
 /// One application-owned set of feeds, viewers and pending deliveries.
 pub struct Hub {
     priv limits: Limits,
@@ -58,7 +53,8 @@ pub struct Hub {
     // Eviction or retirement can leave this lower bound early, never late.
     priv oldest_ns: u64,
     priv topics: Vec<Topic>,
-    priv viewers: Vec<Viewer>,
+    // Keep insertion order for byte-budget ties. Use shift_remove for single removals.
+    priv viewers: Map<u64, Vec<Reader>>,
 }
 
 /// Reject zero or unrepresentable history limits before accepting feeds.
@@ -68,7 +64,7 @@ pub fn Hub.new(limits: Limits) -> Hub fails { Error } {
         || limits.max_per_viewer == 0 || limits.max_pending_bytes == 0 || limits.max_viewer_bytes == 0 {
         fail .InvalidLimits
     }
-    Hub { limits, last_stream: 0, last_id: 0, oldest_ns: std.u64.MAX, topics: [], viewers: [] }
+    Hub { limits, last_stream: 0, last_id: 0, oldest_ns: std.u64.MAX, topics: [], viewers: Map.new() }
 }
 
 /// Use increasing, nonzero stream IDs. A retired generation cannot be reopened.
@@ -97,14 +93,13 @@ priv fn topic_index<T>(h: Hub, feed: Feed<T>) -> u64 fails { Error } {
 /// Number of active tabs, including tabs with no pending events.
 pub fn Hub.subscriptions(h: Hub) -> u64 {
     let count = 0u64
-    for v in h.viewers { count += v.tabs.len() }
+    for tabs in h.viewers.values_view() { count += tabs.len() }
     count
 }
 
 priv fn reader_index<T>(h: Hub, sub: Subscription<T>) -> Option<(u64, u64)> {
-    let viewer = h.viewers.find_index { v => v.principal == sub.principal }
-    let .Some(v) = viewer else { return .None }
-    let index = h.viewers[v].tabs.find_index { r => r.id == sub.id && r.seen.stream == sub.feed.stream }
+    let .Some(v) = h.viewers.index_of_opt(sub.principal) else { return .None }
+    let index = h.viewers.values_view()[v].find_index { r => r.id == sub.id && r.seen.stream == sub.feed.stream }
     let .Some(j) = index else { return .None }
     .Some((v, j))
 }
@@ -130,39 +125,41 @@ pub fn Hub.members<T>(mut h: Hub, principal: u64, feed: Feed<T>) -> Vec<Member>
     let _ = topic_index(h, feed)?
     h.expire()
     let members: Vec<Member> = []
-    for viewer in h.viewers {
+    for i in 0u64..h.viewers.len() {
+        let viewer = h.viewers.keys_view()[i]
         let count = 0u64
-        for tab in viewer.tabs {
+        for tab in h.viewers.values_view()[i] {
             if tab.seen.stream == feed.stream { count += 1 }
         }
-        if count > 0 && Access.allows(viewer.principal, feed.channel, .Join) {
-            members.push(Member { principal: viewer.principal, subscriptions: count })
+        if count > 0 && Access.allows(viewer, feed.channel, .Join) {
+            members.push(Member { principal: viewer, subscriptions: count })
         }
     }
     members
 }
 
-priv fn viewer_bytes(v: Viewer) -> u64 {
+priv fn viewer_bytes(tabs: Vec<Reader>) -> u64 {
     let bytes = 0u64
-    for tab in v.tabs { bytes += tab.pending }
+    for tab in tabs { bytes += tab.pending }
     bytes
 }
 
 /// Logical outstanding JSON bytes, counted once for each waiting tab.
 pub fn Hub.pending_bytes(h: Hub) -> u64 {
     let bytes = 0u64
-    for v in h.viewers { bytes += viewer_bytes(v) }
+    for tabs in h.viewers.values_view() { bytes += viewer_bytes(tabs) }
     bytes
 }
 
 priv fn remove_empty(mut h: Hub) {
-    h.viewers.retain { v => !v.tabs.is_empty() }
+    h.viewers.retain { _, tabs => !tabs.is_empty() }
 }
 
 /// Retire the feed and all of its subscriptions together.
 pub fn Hub.retire<T>(mut h: Hub, feed: Feed<T>) {
-    for v in mut h.viewers {
-        v.tabs.retain { r => r.seen.stream != feed.stream }
+    let viewers = h.viewers.values_view_mut()
+    for tabs in mut viewers {
+        tabs.retain { r => r.seen.stream != feed.stream }
     }
     remove_empty(mut h)
     h.topics.retain { t => t.history.window().stream != feed.stream }
@@ -170,27 +167,29 @@ pub fn Hub.retire<T>(mut h: Hub, feed: Feed<T>) {
 
 /// Invalidate all tabs for this viewer and feed when changing application policy.
 pub fn Hub.revoke<T>(mut h: Hub, principal: u64, feed: Feed<T>) {
-    for v in mut h.viewers {
-        if v.principal == principal {
-            v.tabs.retain { r => r.seen.stream != feed.stream }
-        }
-    }
-    remove_empty(mut h)
+    let .Some(i) = h.viewers.index_of_opt(principal) else { return }
+    let viewers = h.viewers.values_view_mut()
+    viewers[i].retain { r => r.seen.stream != feed.stream }
+    if viewers[i].is_empty() { let _ = h.viewers.shift_remove(principal) }
 }
 
 /// Drop one tab and its pending work. Repeated closes have no effect.
 pub fn Hub.close<T>(mut h: Hub, sub: Subscription<T>) {
     let .Some(at) = reader_index(h, sub) else { return }
     let (v, tab) = at
-    let _ = h.viewers[v].tabs.try_remove(tab)
-    if h.viewers[v].tabs.is_empty() { let _ = h.viewers.try_remove(v) }
+    let viewers = h.viewers.values_view_mut()
+    let _ = viewers[v].try_remove(tab)
+    if viewers[v].is_empty() { let _ = h.viewers.shift_remove(sub.principal) }
 }
 
 priv fn detach_behind(mut h: Hub, window: Window) {
-    for v in mut h.viewers {
-        v.tabs.retain { r => r.seen.stream != window.stream || r.seen.revision >= window.floor }
+    let viewers = h.viewers.values_view_mut()
+    let empty = false
+    for tabs in mut viewers {
+        tabs.retain { r => r.seen.stream != window.stream || r.seen.revision >= window.floor }
+        if tabs.is_empty() { empty = true }
     }
-    remove_empty(mut h)
+    if empty { remove_empty(mut h) }
 }
 
 priv fn expire_at(mut h: Hub, now: u64) {
@@ -252,22 +251,18 @@ priv fn register<T>(mut h: Hub, principal: u64, feed: Feed<T>, seen: Cursor, pen
     replay_through: u64) -> Subscription<T> fails { Error } {
     if h.last_id == std.u64.MAX { fail .Exhausted }
     if h.subscriptions() >= h.limits.max_subscriptions { fail .SubscriptionLimit }
-    let index = h.viewers.find_index { v => v.principal == principal }
-    if index is .Some(i) {
-        if h.viewers[i].tabs.len() >= h.limits.max_per_viewer { fail .SubscriptionLimit }
+    let existing = h.viewers.get_view(principal)
+    if existing is .Some(tabs) {
+        if tabs.len() >= h.limits.max_per_viewer { fail .SubscriptionLimit }
     }
     if pending > 0 {
-        let used = if index is .Some(i) { viewer_bytes(h.viewers[i]) } else { 0u64 }
+        let used = if existing is .Some(tabs) { viewer_bytes(tabs) } else { 0u64 }
         if pending > h.limits.max_viewer_bytes - used
             || pending > h.limits.max_pending_bytes - h.pending_bytes() { fail .PendingLimit }
     }
     h.last_id += 1
     let tab = Reader { id: h.last_id, seen, pending, replay_through }
-    if index is .Some(i) {
-        h.viewers[i].tabs.push(tab)
-    } else {
-        h.viewers.push(Viewer { principal, tabs: [tab] })
-    }
+    h.viewers.push_entry(principal, tab)
     Subscription<T> { feed, principal, id: h.last_id }
 }
 
@@ -300,8 +295,9 @@ priv fn enqueue(mut h: Hub, previous: Cursor, bytes: u64, delivery: Delivery) {
     let remaining = h.limits.max_pending_bytes
     let per_viewer = h.limits.max_viewer_bytes
     let lagging = false
-    for v in mut h.viewers {
-        for tab in mut v.tabs {
+    let viewers = h.viewers.values_view_mut()
+    for tabs in mut viewers {
+        for tab in mut tabs {
             if tab.seen.stream != previous.stream {
                 remaining -= tab.pending
                 continue
@@ -317,9 +313,9 @@ priv fn enqueue(mut h: Hub, previous: Cursor, bytes: u64, delivery: Delivery) {
     let dropped = false
     for ready in [true, false] {
         if !ready && !lagging { break }
-        for v in mut h.viewers {
+        for tabs in mut viewers {
             let room = per_viewer
-            for tab in v.tabs {
+            for tab in tabs {
                 // Other feeds and tabs admitted in the first pass already have a reservation.
                 if tab.seen.stream != previous.stream || (!ready && tab.seen == previous) {
                     room -= tab.pending
@@ -328,8 +324,8 @@ priv fn enqueue(mut h: Hub, previous: Cursor, bytes: u64, delivery: Delivery) {
             let available = std.num.min(room, remaining)
             // Compact in join order as we charge each accepted tab once.
             let kept = 0u64
-            for i in 0u64..v.tabs.len() {
-                let tab = v.tabs[i]
+            for i in 0u64..tabs.len() {
+                let tab = tabs[i]
                 if tab.seen.stream == previous.stream && (tab.seen == previous) == ready {
                     if tab.pending > available || bytes > available - tab.pending {
                         dropped = true
@@ -339,10 +335,10 @@ priv fn enqueue(mut h: Hub, previous: Cursor, bytes: u64, delivery: Delivery) {
                     available -= tab.pending
                     remaining -= tab.pending
                 }
-                v.tabs[kept] = tab
+                tabs[kept] = tab
                 kept += 1
             }
-            v.tabs.truncate(kept)
+            tabs.truncate(kept)
         }
     }
     if dropped { remove_empty(mut h) }
@@ -359,7 +355,7 @@ pub fn Hub.poll<T: std.Json>(mut h: Hub, principal: u64, sub: Subscription<T>) -
     h.expire()
     let .Some(at) = reader_index(h, sub) else { fail .Closed }
     let (v, j) = at
-    let tab = h.viewers[v].tabs[j]
+    let tab = h.viewers.values_view()[v][j]
     let seen = tab.seen
     if seen.revision < tab.replay_through && !Access.allows(principal, sub.feed.channel, .Replay) {
         h.close(sub)
@@ -372,7 +368,8 @@ pub fn Hub.poll<T: std.Json>(mut h: Hub, principal: u64, sub: Subscription<T>) -
     let payload = payload_at(h.topics[i].history, revision - 1)
     let value = std.json.decode<T>(payload) catch { std.json.Bad { .. } => fail .InvalidPayload }
     let cursor = Cursor { stream: seen.stream, revision }
-    h.viewers[v].tabs[j].pending -= payload.len()
-    h.viewers[v].tabs[j].seen = cursor
+    let viewers = h.viewers.values_view_mut()
+    viewers[v][j].pending -= payload.len()
+    viewers[v][j].seen = cursor
     .Some(Event<T> { cursor, value })
 }

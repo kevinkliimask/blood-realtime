@@ -126,3 +126,23 @@ test "retained suffix stays ordered through disconnects, resumes and wraps" (see
         assert hub.subscriptions() == 0 && hub.pending_bytes() == 0
     }
 }
+
+test "rejoining a viewer keeps older readers first under byte pressure" {
+    let limits = Limits { capacity: 4, max_payload_bytes: 8, max_pending_bytes: 3 }
+    provide { LogReaders, std.sys.Clock.Fixed, Monotonic } {
+        let hub = Hub.new(limits)?
+        let log = hub.open<str>(10, 7, .Ordered)?
+        let old = hub.join(3, log)?
+        let first = hub.join(2, log)?
+        let second = hub.join(1, log)?
+        hub.close(old)
+        let fresh = hub.join(3, log)?
+        hub.close(old)
+        assert !hub.registered(old) && hub.registered(fresh)
+        let _ = hub.publish(9, log, "A")?
+        assert (try hub.poll(3, fresh)) is .Err(.Closed)
+        let .Some(a) = hub.poll(2, first)? else { fail NotFound {} }
+        assert a.value == "A"
+        assert (try hub.poll(1, second)) is .Err(.Closed)
+    }
+}
