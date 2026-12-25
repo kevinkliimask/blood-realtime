@@ -45,8 +45,8 @@ flowchart TD
 
 ## Demo
 
-[Create a Tandem board](https://blood-tandem.vercel.app/), choose **Share → Copy editor link** and open the link in a second browser profile. Edits and pointers use separate feeds. Anyone with the board ID can join, so use sample content. [View the source](https://github.com/kevinkliimask/tandem)
+[Create a demo board](https://blood-tandem.vercel.app/), choose **Share → Copy editor link** and open the link in a second browser profile. Edits and pointers use separate feeds. Anyone with the board ID can join, so use sample content. [View the source](https://github.com/kevinkliimask/tandem)
 
-![Two people move notes in Tandem. The third note appears when the viewer reconnects.](docs/tandem.gif)
+![Two people move notes on a shared board. The third note appears when the viewer reconnects.](docs/replay.gif)
 
 The API is experimental. See [testing](TESTING.md), [contributing](CONTRIBUTING.md) and the [MIT license](LICENSE).

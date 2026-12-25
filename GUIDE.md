@@ -26,7 +26,7 @@ grants: [
 ]
 ```
 
-Run `blood pkg lock` and `blood pkg fetch --frozen`. Commit `package.lock` with your app. Keep the adapters and core on the same release. The [example server](examples/events/) and [Tandem](https://github.com/kevinkliimask/tandem/blob/main/server/package.blood) show complete consumers.
+Run `blood pkg lock` and `blood pkg fetch --frozen`. Commit `package.lock` with your app. Keep the adapters and core on the same release. See the [example server](examples/events/) for a complete consumer.
 
 ## Run the server
 
