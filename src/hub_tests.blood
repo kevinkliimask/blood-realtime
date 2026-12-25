@@ -7,7 +7,7 @@ priv layer Access.Local: Access {
 }
 
 test "retiring a channel releases readers and makes old handles unusable" {
-    provide { Access.Local, std.sys.Clock.Fixed } {
+    provide { Access.Local, std.sys.Clock.Fixed, Monotonic } {
         let hub = Hub.new(Limits { capacity: 2, max_payload_bytes: 16 })?
         let a = hub.open<str>(10, 7, .Ordered)?
         assert (try hub.open<str>(10, 8, .Ordered)) is .Err(.DuplicateChannel)
@@ -29,7 +29,7 @@ test "retiring a channel releases readers and makes old handles unusable" {
 }
 
 test "an unread eviction detaches only the lagging tab" {
-    provide { Access.Local, std.sys.Clock.Fixed } {
+    provide { Access.Local, std.sys.Clock.Fixed, Monotonic } {
         let hub = Hub.new(Limits { capacity: 2, max_payload_bytes: 8 })?
         let feed = hub.open<str>(1, 7, .Ordered)?
         let slow = hub.join(1, feed)?

@@ -25,7 +25,7 @@ pub struct Stream<T> {
 /// current head. Queue the optional snapshot before polling for updates.
 pub fn connect<T: std.Json, S: std.Json>(mut hub: realtime.Hub, feed: realtime.Feed<T>,
     principal: u64, conn: http.ConnId, last: str, snapshot: S)
-    -> (Stream<T>, Option<http.SseDelivery>) needs { realtime.Access, std.sys.Clock } fails { realtime.Error } {
+    -> (Stream<T>, Option<http.SseDelivery>) needs { realtime.Access, realtime.Time } fails { realtime.Error } {
     let (sub, initial) = hub.follow(principal, feed, last)?
     let stream = Stream<T> { conn, principal, sub }
     let .Some(cursor) = initial else { return (stream, .None) }
@@ -46,7 +46,7 @@ pub fn Stream.registered<T>(s: Stream<T>, hub: realtime.Hub) -> bool {
 
 /// Dequeue one event. On failure close the connection so the browser can recover.
 pub fn Stream.next<T: std.Json>(s: Stream<T>, mut hub: realtime.Hub) -> Option<http.SseDelivery>
-    needs { realtime.Access, std.sys.Clock } fails { realtime.Error } {
+    needs { realtime.Access, realtime.Time } fails { realtime.Error } {
     let .Some(event) = hub.poll(s.principal, s.sub)? else { return .None }
     let data = std.json.encode(event.value)
     if data.len() > MAX_DATA_BYTES {

@@ -17,7 +17,7 @@ priv layer FollowAccess: Access {
 }
 
 test "follow never turns a replay denial or a pending limit into a snapshot" {
-    provide { FollowAccess, std.sys.Clock.Fixed } {
+    provide { FollowAccess, std.sys.Clock.Fixed, Monotonic } {
         let hub = Hub.new(Limits { capacity: 2, max_payload_bytes: 32, max_viewer_bytes: 3 })?
         let feed = hub.open<str>(1, 7, .Ordered)?
         let _ = hub.publish(1, feed, "A")?

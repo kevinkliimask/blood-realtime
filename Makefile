@@ -1,6 +1,6 @@
 BLOOD := .tools/blood
 
-.PHONY: verify setup test check lint style example extended bench client
+.PHONY: verify setup test check lint style example extended bench client consumer
 
 verify: style test check lint
 
@@ -9,6 +9,9 @@ setup:
 
 test:
 	$(BLOOD) test
+
+consumer:
+	@./scripts/consumer
 
 client:
 	node client/cursor.test.mjs

@@ -2,4 +2,5 @@ Package {
     name: "reconnect"
     deps: [Dep { name: "realtime" }]
     caps: []
+    test_caps: [.Clock]
 }

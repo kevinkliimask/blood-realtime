@@ -1,5 +1,9 @@
 namespace realtime
 
+priv layer Monotonic: Time needs { std.sys.Clock } {
+    fn now_ns() -> u64 { std.sys.Clock.now() }
+}
+
 // One viewer, an operator on channel 10, and a publish-only worker.
 priv layer Access.Team: Access {
     fn allows(principal: u64, channel: u64, action: Action) -> bool {
@@ -19,7 +23,7 @@ test "access is checked before looking up channels or disclosing history" {
     let hub = Hub.new(Limits { capacity: 3, max_payload_bytes: 32 })?
     let a = hub.open<str>(10, 7, .Ordered)?
     let b = hub.open<str>(20, 8, .Ordered)?
-    provide { Access.Team, std.sys.Clock.Fixed } {
+    provide { Access.Team, std.sys.Clock.Fixed, Monotonic } {
         assert (try hub.publish(1, a, "bad")) is .Err(.Denied)
         assert (try hub.join(9, a)) is .Err(.Denied)
         let cursor = hub.publish(2, a, "one")?
@@ -40,7 +44,7 @@ test "access is checked before looking up channels or disclosing history" {
 test "revocation discards two tabs and an old cursor grants no access" {
     let hub = Hub.new(Limits { capacity: 3, max_payload_bytes: 32 })?
     let log = hub.open<str>(10, 7, .Ordered)?
-    provide { Access.Team, std.sys.Clock.Fixed } {
+    provide { Access.Team, std.sys.Clock.Fixed, Monotonic } {
         let start = hub.snapshot_cursor(1, log)?
         let first = hub.join(1, log)?
         let _ = hub.publish(9, log, "A")?
@@ -81,7 +85,7 @@ priv layer Access.LiveOnly: Access {
 test "poll rechecks access before releasing pending live or replay data" {
     let hub = Hub.new(Limits { capacity: 3, max_payload_bytes: 32 })?
     let log = hub.open<str>(10, 7, .Ordered)?
-    provide { Access.Team, std.sys.Clock.Fixed } {
+    provide { Access.Team, std.sys.Clock.Fixed, Monotonic } {
         let start = hub.snapshot_cursor(1, log)?
         let live = hub.join(1, log)?
         let _ = hub.publish(9, log, "A")?
@@ -102,7 +106,7 @@ test "poll rechecks access before releasing pending live or replay data" {
 test "presence requires permission and excludes revoked and retired readers" {
     let hub = Hub.new(Limits { capacity: 2, max_payload_bytes: 32 })?
     let feed = hub.open<str>(10, 7, .Ordered)?
-    provide { Access.Team, std.sys.Clock.Fixed } {
+    provide { Access.Team, std.sys.Clock.Fixed, Monotonic } {
         let old = hub.join(1, feed)?
         let _ = hub.join(1, feed)?
         let operator = hub.join(2, feed)?
@@ -127,7 +131,7 @@ test "presence requires permission and excludes revoked and retired readers" {
 test "membership drops a lagging tab on eviction and the last on expiry" {
     let hub = Hub.new(Limits { capacity: 1, max_payload_bytes: 32, max_age_ns: 10 })?
     let feed = hub.open<str>(10, 7, .Ordered)?
-    provide { Access.Team, std.sys.Clock.Test } {
+    provide { Access.Team, std.sys.Clock.Test, Monotonic } {
         let slow = hub.join(1, feed)?
         let active = hub.join(1, feed)?
         let _ = hub.publish(9, feed, "A")?
@@ -148,7 +152,7 @@ test "topic and subscription limits release on close and retirement" {
     })?
     let log = hub.open<str>(10, 7, .Ordered)?
     assert (try hub.open<str>(20, 8, .Ordered)) is .Err(.TopicLimit)
-    provide { Access.Team, std.sys.Clock.Fixed } {
+    provide { Access.Team, std.sys.Clock.Fixed, Monotonic } {
         let first = hub.join(1, log)?
         assert (try hub.join(1, log)) is .Err(.SubscriptionLimit)
         let _ = hub.join(2, log)?
@@ -166,7 +170,7 @@ test "per-viewer and shared pending-byte limits reject entire replays" {
         capacity: 4, max_payload_bytes: 8, max_viewer_bytes: 6, max_pending_bytes: 9,
     })?
     let log = hub.open<str>(10, 7, .Ordered)?
-    provide { Access.Team, std.sys.Clock.Fixed } {
+    provide { Access.Team, std.sys.Clock.Fixed, Monotonic } {
         let zero = hub.snapshot_cursor(1, log)?
         let one = hub.publish(9, log, "A")?
         let _ = hub.publish(9, log, "B")?
@@ -189,7 +193,7 @@ test "per-viewer and shared pending-byte limits reject entire replays" {
 test "history expires at the age limit without resetting revisions" {
     let hub = Hub.new(Limits { capacity: 2, max_payload_bytes: 32, max_age_ns: 10 })?
     let log = hub.open<str>(10, 7, .Ordered)?
-    provide { Access.Team, std.sys.Clock.Test } {
+    provide { Access.Team, std.sys.Clock.Test, Monotonic } {
         let zero = hub.snapshot_cursor(1, log)?
         let tab = hub.join(1, log)?
         let one = hub.publish(9, log, "A")?
@@ -221,7 +225,7 @@ test "the hub subscription cap applies even to a new principal" {
     assert (try Hub.new(Limits { max_viewer_bytes: 0, ..limits })) is .Err(.InvalidLimits)
     let hub = Hub.new(limits)?
     let log = hub.open<str>(10, 7, .Ordered)?
-    provide { Access.Team, std.sys.Clock.Fixed } {
+    provide { Access.Team, std.sys.Clock.Fixed, Monotonic } {
         let tab = hub.join(1, log)?
         assert (try hub.join(2, log)) is .Err(.SubscriptionLimit)
         hub.close(tab)
@@ -234,7 +238,7 @@ test "pending-byte accounting charges both tabs and releases a detached tab" {
     let limits = Limits { capacity: 4, max_payload_bytes: 8, max_viewer_bytes: 6 }
     let hub = Hub.new(limits)?
     let log = hub.open<str>(10, 7, .Ordered)?
-    provide { Access.Team, std.sys.Clock.Fixed } {
+    provide { Access.Team, std.sys.Clock.Fixed, Monotonic } {
         let idle = hub.join(1, log)?
         let active = hub.join(1, log)?
         let _ = hub.publish(9, log, "A")?

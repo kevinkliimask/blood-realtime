@@ -40,6 +40,8 @@ For regressions, demonstrate the failure before fixing it. Prefer extending a fo
 
 ## Verify setup
 
+Run `make consumer` from the checkout after committing package changes. It creates two temporary applications outside the workspace, resolves the packages from the local Git HEAD and checks the frozen dependency graph. It runs the recovery tests with zero runtime capabilities and builds the HTTP example with both transports. Local Git dependencies use the checkout's committed contents. The command removes both temporary apps on exit.
+
 For changes to setup, start with a clean checkout and an empty Blood package cache. Run `export BLOOD_CACHE_DIR="$(mktemp -d)"` in a fresh shell to isolate the cache. Blood 0.0.23 uses `pkg fetch` to download the revisions in `package.lock`. The subsequent `pkg fetch --frozen` checks the cached graph without downloading anything. Run `make setup` twice, then `git diff --exit-code -- package.lock` and `make extended`.
 
 On macOS, if the linker reports an unknown architecture in `libSystem.B.tbd`, check whether Clang and the SDK come from different installations. With full Xcode selected, try its bundled SDK for one run.

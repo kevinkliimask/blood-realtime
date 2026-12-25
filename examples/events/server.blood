@@ -6,7 +6,7 @@ priv struct Batch {
     priv closed: Vec<http.ConnId> = [],
 }
 
-priv fn drain(mut log: Log) -> Batch needs { realtime.Access, std.sys.Clock } {
+priv fn drain(mut log: Log) -> Batch needs { realtime.Access, realtime.Time } {
     let batch = Batch {}
     log.hub.expire()
     for v in mut log.viewers {
@@ -30,7 +30,7 @@ priv fn drain(mut log: Log) -> Batch needs { realtime.Access, std.sys.Clock } {
 }
 
 priv fn serve(state: std.sync.Mutex<Log>, incoming: std.sync.Channel<http.DetachedConn>)
-    needs { http.Exchange, http.SseHub, http.WorkerLane, http.PipeLane, std.sys.Net, std.sys.Poll, std.sys.Clock, realtime.Access }
+    needs { http.Exchange, http.SseHub, http.WorkerLane, http.PipeLane, std.sys.Net, std.sys.Poll, std.sys.Clock, realtime.Time, realtime.Access }
     fails { std.sys.IoError, http.RouteConflict } {
     let router = http.compile_exchange()?
     let listener = http.listen(PORT)?

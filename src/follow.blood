@@ -21,7 +21,7 @@ priv fn parse_id(last: str) -> Option<Cursor> {
 /// A returned cursor marks a required initial snapshot. Send it before polling.
 /// Only an unavailable suffix falls back to a snapshot. Access and budget errors propagate.
 pub fn Hub.follow<T>(mut hub: Hub, principal: u64, feed: Feed<T>, last: str)
-    -> (Subscription<T>, Option<Cursor>) needs { Access, std.sys.Clock } fails { Error } {
+    -> (Subscription<T>, Option<Cursor>) needs { Access, Time } fails { Error } {
     if parse_id(last) is .Some(seen) {
         match (try hub.resume(principal, feed, seen)) {
             .Ok(sub) => return (sub, .None),

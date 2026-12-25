@@ -1,5 +1,9 @@
 namespace reconnect
 
+priv layer Monotonic: realtime.Time needs { std.sys.Clock } {
+    fn now_ns() -> u64 { std.sys.Clock.now() }
+}
+
 @derive(std.Json)
 priv struct Line {
     pub text: str,
@@ -20,7 +24,7 @@ priv layer Access.Build: realtime.Access {
 }
 
 test "two log tabs receive the same line and a progress viewer stays isolated" {
-    provide { Access.Build, std.sys.Clock.Fixed } {
+    provide { Access.Build, std.sys.Clock.Fixed, Monotonic } {
         let hub = realtime.Hub.new(realtime.Limits { capacity: 3, max_payload_bytes: 128 })?
         let log = hub.open<Line>(10, 7, .Ordered)?
         let progress = hub.open<Progress>(20, 8, .Latest)?
@@ -58,7 +62,7 @@ test "replaceable progress reserves only its newest value alongside ordered logs
     let limits = realtime.Limits {
         capacity: 4, max_payload_bytes: 32, max_pending_bytes: 6, max_viewer_bytes: 3,
     }
-    provide { Access.Build, std.sys.Clock.Test } {
+    provide { Access.Build, std.sys.Clock.Test, Monotonic } {
         let hub = realtime.Hub.new(limits)?
         let log = hub.open<str>(10, 7, .Ordered)?
         let progress = hub.open<u64>(20, 8, .Latest)?

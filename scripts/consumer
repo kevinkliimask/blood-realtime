@@ -1,0 +1,44 @@
+#!/bin/sh
+# Exercise Git dependency resolution outside this workspace.
+set -eu
+repo=$(git rev-parse --show-toplevel)
+rev=$(git rev-parse HEAD)
+blood="$repo/.tools/blood"
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+# The adapters pull their sibling package from this same local Git repository.
+export BLOOD_PKG_ALLOW_LOCAL=1
+for app in reconnect events; do
+    mkdir "$dir/$app"
+    cp "$repo/examples/$app/"*.blood "$dir/$app/"
+    (
+        cd "$dir/$app"
+        awk -v url="file://$repo" -v rev="$rev" -v app="$app" '
+            BEGIN {
+                path["realtime"] = "src"
+                path["realtime.sse"] = "sse"
+                path["realtime.ws"] = "ws"
+            }
+            /Dep \{ name: "realtime/ {
+                split($0, part, "\"")
+                name = part[2]
+                source = ", source: .Git { url: \"" url "\", rev: \"" rev "\", path: \"" path[name] "\" }"
+                if (name == "realtime") source = source ", caps: []"
+                sub(/Dep \{ name: "[^"]+"/, "&" source)
+            }
+            /^}/ && app == "events" { next }
+            { print }
+        ' package.blood > standalone
+        if [ "$app" = events ]; then
+            sed -n '/^    grants:/,$p' "$repo/workspace.blood" >> standalone
+        fi
+        mv standalone package.blood
+        "$blood" pkg lock
+        "$blood" pkg fetch --frozen
+        "$blood" check
+        "$blood" test
+        if [ "$app" = events ]; then
+            "$blood" build --release events.main -o events
+        fi
+    )
+done

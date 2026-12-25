@@ -9,7 +9,7 @@ priv layer Access.Log: Access {
 
 test "the final publish under shared byte pressure reaches the caught-up viewer" {
     let limits = Limits { capacity: 4, max_payload_bytes: 8, max_pending_bytes: 6 }
-    provide { Access.Log, std.sys.Clock.Fixed } {
+    provide { Access.Log, std.sys.Clock.Fixed, Monotonic } {
         for slow_first in [true, false] {
             let hub = Hub.new(limits)?
             let log = hub.open<str>(10, 7, .Ordered)?
@@ -42,7 +42,7 @@ test "the final publish under shared byte pressure reaches the caught-up viewer"
 
 test "a larger replacement prioritizes the caught-up viewer under byte pressure" {
     let limits = Limits { capacity: 4, max_payload_bytes: 8, max_pending_bytes: 6 }
-    provide { Access.Log, std.sys.Clock.Fixed } {
+    provide { Access.Log, std.sys.Clock.Fixed, Monotonic } {
         let hub = Hub.new(limits)?
         let feed = hub.open<str>(10, 7, .Latest)?
         let slow = hub.join(1, feed)?
@@ -59,7 +59,7 @@ test "a larger replacement prioritizes the caught-up viewer under byte pressure"
 
 test "cancelling during replay releases all remaining work across viewers" {
     let limits = Limits { capacity: 16, max_payload_bytes: 32, max_pending_bytes: 2048 }
-    provide { Access.Log, std.sys.Clock.Fixed } {
+    provide { Access.Log, std.sys.Clock.Fixed, Monotonic } {
         let hub = Hub.new(limits)?
         let log = hub.open<str>(10, 7, .Ordered)?
         let start = hub.snapshot_cursor(1, log)?
@@ -88,7 +88,7 @@ test "cancelling during replay releases all remaining work across viewers" {
 test "retained suffix stays ordered through disconnects, resumes and wraps" (seed: u64) {
     let capacity = 1 + seed % 8
     let limits = Limits { capacity, max_payload_bytes: 32 }
-    provide { Access.Log, std.sys.Clock.Fixed } {
+    provide { Access.Log, std.sys.Clock.Fixed, Monotonic } {
         let hub = Hub.new(limits)?
         let log = hub.open<str>(10, 7, .Ordered)?
         let fast = hub.join(1, log)?

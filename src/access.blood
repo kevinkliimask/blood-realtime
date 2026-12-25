@@ -1,6 +1,11 @@
 /// Application policy and resource budgets for the local hub.
 namespace realtime
 
+/// Application-supplied monotonic nanoseconds for expiring retained events.
+pub service Time {
+    fn now_ns() -> u64
+}
+
 /// Operations authorized independently for a principal and channel.
 @derive(Copy, Eq, Show)
 pub enum Action {

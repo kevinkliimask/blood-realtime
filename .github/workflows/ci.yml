@@ -20,3 +20,4 @@ jobs:
       - run: git diff --exit-code -- package.lock
       - run: make extended
       - run: make client
+      - run: make consumer

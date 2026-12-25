@@ -1,7 +1,7 @@
 namespace events
 
 priv fn request(state: view std.sync.Mutex<Log>, user: u64, move req: http.TestReq)
-    -> http.TestRes needs { realtime.Access, std.sys.Clock, std.sys.Net } {
+    -> http.TestRes needs { realtime.Access, realtime.Time, std.sys.Net } {
     let incoming = std.sync.Channel.new<http.DetachedConn>(VIEWERS)
     defer { for conn in move incoming.into_vec() { conn.close() } }
     provide { Events(state, user, incoming) } {
@@ -10,7 +10,7 @@ priv fn request(state: view std.sync.Mutex<Log>, user: u64, move req: http.TestR
 }
 
 test "HTTP resumes after the browser event id and hands off to live updates" {
-    provide { Readers, std.sys.Clock.Fixed, std.sys.Net.Live } {
+    provide { Readers, std.sys.Clock.Fixed, std.sys.Net.Live, Monotonic } {
         let state = std.sync.Mutex.new(new_log(7)?)
         for text in ["A", "B"] {
             assert request(state, 1, http.TestReq.post("/lines").body_text(text)).status == 204
@@ -34,7 +34,7 @@ test "HTTP resumes after the browser event id and hands off to live updates" {
 }
 
 test "a restored log replaces an old SSE cursor before the next live line" {
-    provide { Readers, std.sys.Clock.Fixed } {
+    provide { Readers, std.sys.Clock.Fixed, Monotonic } {
         let log = new_log(7)?
         assert append_line(mut log, "A") == 204
         assert append_line(mut log, "B") == 204
@@ -63,7 +63,7 @@ test "a restored log replaces an old SSE cursor before the next live line" {
 }
 
 test "a blocked HTTP viewer keeps its snapshot until writable or evicted" {
-    provide { Readers, std.sys.Clock.Fixed } {
+    provide { Readers, std.sys.Clock.Fixed, Monotonic } {
         let log = new_log(7)?
         let conn = http.ConnId { slot: 1, gen: 1 }
         let (stream, first) = realtime.sse.connect(mut log.hub, log.feed, 1, conn, "", log.lines)?
@@ -86,7 +86,7 @@ test "a blocked HTTP viewer keeps its snapshot until writable or evicted" {
 }
 
 test "a stale HTTP cursor gets the last eight accepted lines before live updates" {
-    provide { Readers, std.sys.Clock.Fixed, std.sys.Net.Live } {
+    provide { Readers, std.sys.Clock.Fixed, std.sys.Net.Live, Monotonic } {
         let state = std.sync.Mutex.new(new_log(7)?)
         for i in 1u64..=9u64 {
             assert request(state, 1, http.TestReq.post("/lines").body_text("$i")).status == 204
@@ -111,7 +111,7 @@ test "a stale HTTP cursor gets the last eight accepted lines before live updates
 }
 
 test "the same last applied id resumes across SSE and WebSocket" {
-    provide { Readers, std.sys.Clock.Fixed } {
+    provide { Readers, std.sys.Clock.Fixed, Monotonic } {
         let log = new_log(7)?
         let conn = http.ConnId { slot: 2, gen: 1 }
         let (sse, initial) = realtime.sse.connect(mut log.hub, log.feed, 1, conn, "", log.lines)?

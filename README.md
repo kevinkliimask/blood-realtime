@@ -23,6 +23,34 @@ Setup verifies and installs Blood 0.0.23 under `.tools/`, links its [agent skill
 
 When upgrading an existing checkout, move the previous `.tools/` directory aside before running `make setup`. Blood now stores workspace builds in the user cache and ignores the old `.blood/` directory.
 
+## Use from another project
+
+Pin the same full Git commit for each package. To try the core from a separate directory, set `repo` to an absolute path to this checkout after setup. Run the following in a new, empty directory outside any Blood workspace.
+
+```sh
+repo=/absolute/path/to/blood-realtime
+blood="$repo/.tools/blood"
+rev=$(git -C "$repo" rev-parse HEAD)
+cat > package.blood <<EOF
+Package {
+    name: "reconnect"
+    toolchain: "0.0.23"
+    deps: [
+        Dep { name: "realtime", source: .Git { url: "file://$repo", rev: "$rev", path: "src" }, caps: [] }
+    ]
+    caps: []
+}
+EOF
+cp "$repo/examples/reconnect/reconnect_tests.blood" .
+"$blood" pkg lock
+"$blood" pkg fetch --frozen
+"$blood" test
+```
+
+This copies only the example test. Blood fetches the library from Git. Keep the generated `package.lock` with the application. For a shared project, replace the local Git URL with a repository URL accessible to all builders.
+
+For HTTP, use the [events manifest](examples/events/package.blood) as a starting point. Add the same Git source to each realtime dependency with paths `src`, `sse` and `ws` for `realtime`, `realtime.sse` and `realtime.ws`. Omit unused adapters. Keep the HTTP dependency, adapter capabilities and [transitive grants](workspace.blood). Put grants in the application manifest when there is no workspace. For local testing only, set `BLOOD_PKG_ALLOW_LOCAL=1` for the adapter's dependency on its sibling Git package. Run `make consumer` in this checkout to test both standalone examples.
+
 ## Run the server
 
 Build and start the [local log server](examples/events/main.blood) in one terminal.
@@ -151,7 +179,7 @@ On startup, reserve fresh stream IDs before accepting readers. The [restored log
 
 ### Access and limits
 
-Supply a `realtime.Access` layer and `std.sys.Clock` to the hub operations. Pass the authenticated principal from your application. Keep hub management operations such as opening feeds and revoking access on the server. The [example policy](examples/reconnect/delivery_tests.blood) separates a publish-only worker from viewers of two channels.
+Supply `realtime.Access` and `realtime.Time` to hub operations. `Time.now_ns()` must return monotonic nanoseconds. The [server example](examples/events/main.blood) provides a `Monotonic` layer backed by `std.sys.Clock.now()`. This keeps clock access in the application. Standalone history and recovery need neither service. Pass the authenticated principal from your application. Keep hub management operations such as opening feeds and revoking access on the server. The [example policy](examples/reconnect/delivery_tests.blood) separates a publish-only worker from viewers of two channels.
 
 - `join` requires `Join`. Resuming from a cursor requires both `Join` and `Replay`. Capturing a snapshot cursor requires `Snapshot`. Publishing requires `Publish`. A denied request fails with `Denied` before the hub looks up the feed.
 - `hub.members(principal, feed)` requires a separate `Presence` grant. Check policies that allow every action except `Publish` before exposing a roster. Each result contains a reader's `principal` and the number of registered `subscriptions` on this feed generation. The hub expires stale work first and omits principals who no longer have `Join` permission.

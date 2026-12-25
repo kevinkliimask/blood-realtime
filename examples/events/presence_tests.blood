@@ -15,7 +15,7 @@ priv layer Participants: realtime.Access {
 }
 
 test "one person stays online until their last tab leaves" {
-    provide { Participants, std.sys.Clock.Fixed } {
+    provide { Participants, std.sys.Clock.Fixed, Monotonic } {
         let hub = realtime.Hub.new(realtime.Limits { capacity: 4, max_payload_bytes: 64 })?
         let edits = hub.open<str>(1, 7, .Ordered)?
         let signals = hub.open<Position>(2, 8, .Latest)?
@@ -36,7 +36,7 @@ test "one person stays online until their last tab leaves" {
 }
 
 test "a client heartbeat keeps only its own SSE tab present until the deadline" {
-    provide { Participants, std.sys.Clock.Test } {
+    provide { Participants, std.sys.Clock.Test, Monotonic } {
         let hub = realtime.Hub.new(realtime.Limits { capacity: 4, max_payload_bytes: 64 })?
         let edits = hub.open<str>(1, 7, .Ordered)?
         let a = http.ConnId { slot: 1, gen: 1 }
@@ -60,7 +60,7 @@ test "a client heartbeat keeps only its own SSE tab present until the deadline" 
 }
 
 test "a quiet tab drops out of the pointer roster without losing ordered edits" {
-    provide { Participants, std.sys.Clock.Fixed } {
+    provide { Participants, std.sys.Clock.Fixed, Monotonic } {
         let hub = realtime.Hub.new(realtime.Limits { capacity: 4, max_payload_bytes: 128 })?
         let edits = hub.open<str>(1, 7, .Ordered)?
         let roster = hub.open<Vec<Position>>(2, 8, .Latest)?
@@ -105,7 +105,7 @@ test "a quiet tab drops out of the pointer roster without losing ordered edits" 
 }
 
 test "an ordered edit and the latest pointer share one connection" {
-    provide { Participants, std.sys.Clock.Fixed } {
+    provide { Participants, std.sys.Clock.Fixed, Monotonic } {
         let hub = realtime.Hub.new(realtime.Limits { capacity: 4, max_payload_bytes: 128 })?
         let edits = hub.open<str>(1, 7, .Ordered)?
         let pointer = hub.open<Position>(2, 8, .Latest)?
