@@ -30,13 +30,14 @@ Run [the server](GUIDE.md#run-the-server) locally. Compare actual payloads and I
 
 ## Performance
 
-Run `make bench` for four in-process [benchmarks](src/bench_tests.blood). Each iteration includes its own setup and cleanup. The delivery benchmarks use a fixed clock and an allow-all policy. `make extended` checks all four [checksums](checksums.tsv).
+Run `make bench` for the in-process [benchmarks](src/bench_tests.blood). Each iteration includes its own setup and cleanup. The delivery benchmarks use a fixed clock and an allow-all policy. `make extended` checks the [checksums](checksums.tsv).
 
 | Benchmark | Work per iteration |
 | --- | --- |
 | `recover` | Decide recovery for 128 positions across one retained window. |
 | `publish` | Publish 32 strings of 1,024 bytes with no readers. |
 | `fanout` | Publish 32 short strings and poll 16 readers after each publish. |
+| `fanout_256` | Repeat `fanout` with 256 distinct viewers, the default subscription limit. |
 | `reconnect` | Resume 16 times from the retention floor and consume eight edits each time. |
 
 Run comparable builds on the same idle machine. Alternate baseline and candidate runs, keep input and sample counts fixed, and record the commit, Blood version, CPU, median, p95 and memory. Save raw results outside the checkout.

@@ -63,6 +63,13 @@ pub fn bench_fanout(mut b: std.perf.Bencher) -> u64 {
     sum
 }
 
+/// Run the same fanout at the default limit of 256 subscriptions.
+pub fn bench_fanout_256(mut b: std.perf.Bencher) -> u64 {
+    let sum = 0u64
+    while b.step() { sum = batch(256, "event") ?? 0u64 }
+    sum
+}
+
 priv fn reconnect() -> u64 fails { Error } {
     provide { BenchAccess, BenchTime } {
         let hub = Hub.new(Limits { capacity: 8, max_payload_bytes: 64 })?
