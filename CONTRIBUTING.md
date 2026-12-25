@@ -28,7 +28,3 @@ EditorConfig sets LF, final newlines and four spaces in Blood. `make style` chec
 Keep the diff focused on one observable outcome. Explain how to reproduce it and report the exact verification commands. Include before and after measurements for performance claims. Flag any change to ordering, access checks or the public API. Leave local plans, logs, traces and toolchains out of Git.
 
 Use Conventional Commits, for example `fix: recover from the last evicted revision`. The API is experimental. Remove obsolete paths and update callers in the same change.
-
-## Follow-up for captured counters
-
-Blood 0.0.23 supports direct tab filtering inside the viewer loop. [Upstream fix 577](https://github.com/anomalyco/blood/pull/577) still requires block expansion when a predicate changes a captured local. Keep `enqueue_viewer` in [hub.blood](src/hub.blood) until the loop can update the remaining byte budget directly. On a toolchain upgrade, try folding it into `enqueue` and run the pending-byte tests and `make extended`.

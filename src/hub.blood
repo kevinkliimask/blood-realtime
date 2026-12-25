@@ -308,44 +308,38 @@ priv fn enqueue(mut h: Hub, previous: Cursor, bytes: u64, delivery: Delivery) {
             }
         }
     }
+    let dropped = false
     for ready in [true, false] {
         if !ready && !lagging { break }
         for v in mut h.viewers {
-            remaining -= enqueue_viewer(mut v, previous, bytes, ready, per_viewer, remaining)
+            let room = per_viewer
+            for tab in v.tabs {
+                // Other feeds and tabs admitted in the first pass already have a reservation.
+                if tab.seen.stream != previous.stream || (!ready && tab.seen == previous) {
+                    room -= tab.pending
+                }
+            }
+            let available = std.num.min(room, remaining)
+            // Compact in join order as we charge each accepted tab once.
+            let kept = 0u64
+            for i in 0u64..v.tabs.len() {
+                let tab = v.tabs[i]
+                if tab.seen.stream == previous.stream && (tab.seen == previous) == ready {
+                    if tab.pending > available || bytes > available - tab.pending {
+                        dropped = true
+                        continue
+                    }
+                    tab.pending += bytes
+                    available -= tab.pending
+                    remaining -= tab.pending
+                }
+                v.tabs[kept] = tab
+                kept += 1
+            }
+            v.tabs.truncate(kept)
         }
     }
-    remove_empty(mut h)
-}
-
-// TODO: Inline into enqueue when retain on an indexed viewer can update
-// the captured byte budget. See CONTRIBUTING.md and anomalyco/blood#577.
-priv fn enqueue_viewer(mut v: Viewer, previous: Cursor, bytes: u64, ready: bool,
-    per_viewer: u64, remaining: u64) -> u64 {
-    let room = per_viewer
-    for tab in v.tabs {
-        // Other feeds and tabs admitted in the first pass already have a reservation.
-        if tab.seen.stream != previous.stream || (!ready && tab.seen == previous) {
-            room -= tab.pending
-        }
-    }
-    let budget = std.num.min(room, remaining)
-    let available = budget
-    v.tabs.retain { tab =>
-        if tab.seen.stream != previous.stream || (tab.seen == previous) != ready {
-            true
-        } else if tab.pending > available || bytes > available - tab.pending {
-            false
-        } else {
-            available -= tab.pending + bytes
-            true
-        }
-    }
-    for tab in mut v.tabs {
-        if tab.seen.stream == previous.stream && (tab.seen == previous) == ready {
-            tab.pending += bytes
-        }
-    }
-    budget - available
+    if dropped { remove_empty(mut h) }
 }
 
 /// Return one owned event. Closed means the caller must stop or reconnect.
