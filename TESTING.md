@@ -10,6 +10,8 @@ Choose the smallest test that observes a subscriber-visible failure. Use a test 
 | Reproduce a seed | `.tools/blood test -k 'retained suffix' --seed 17` |
 | Adapters and consumers | `.tools/blood test sse/`, `.tools/blood test ws/`, `.tools/blood test examples/events/` |
 | Style, tests, ownership, types and lint | `make verify` |
+| Run the local replay example with Node 22+ | `make demo` |
+| Real EventSource and WebSocket recovery (Node 22+, npm, Chrome, free port 8787) | `make browser` |
 | Browser SDK, generated files and TypeScript declarations (Node 22+, npm) | `make client` |
 | Also build the server, run release and guard tests, sweep seeds and check benchmark sums | `make extended` |
 | Install both examples outside the workspace from committed Git HEAD | `make consumer` |
@@ -28,7 +30,14 @@ Run [the server](GUIDE.md#run-the-server) locally. Compare actual payloads and I
 
 ## Performance
 
-`src/bench_tests.blood` uses 128 cursors per iteration, covering expired, recoverable, current and future positions. Its checksum must be independent of calibration. The extended suite checks it against `checksums.tsv`. The benchmark includes loop overhead. It measures neither network throughput nor fan-out.
+Run `make bench` for four in-process [benchmarks](src/bench_tests.blood). Each iteration includes its own setup and cleanup. The delivery benchmarks use a fixed clock and an allow-all policy. `make extended` checks all four [checksums](checksums.tsv).
+
+| Benchmark | Work per iteration |
+| --- | --- |
+| `recover` | Decide recovery for 128 positions across one retained window. |
+| `publish` | Publish 32 strings of 1,024 bytes with no readers. |
+| `fanout` | Publish 32 short strings and poll 16 readers after each publish. |
+| `reconnect` | Resume 16 times from the retention floor and consume eight edits each time. |
 
 Run comparable builds on the same idle machine. Alternate baseline and candidate runs, keep input and sample counts fixed, and record the commit, Blood version, CPU, median, p95 and memory. Save raw results outside the checkout.
 

@@ -2,15 +2,31 @@
 
 ## Install the packages
 
-In a Blood 0.0.23 project, add this entry to `deps` in `package.blood`. Replace `<commit>` with a full commit hash from the repository.
+From a Blood 0.0.23 package, add the core with its declared package name.
 
-```blood
-Dep { name: "realtime", source: .Git { url: "https://github.com/kevinkliimask/blood-realtime.git", rev: "<commit>", path: "src" }, caps: [] }
+```sh
+blood pkg add github:kevinkliimask/blood-realtime@v0.1.0 --path src --name realtime
 ```
 
-Pin the same commit for `realtime.sse` (path `sse`) or `realtime.ws` (path `ws`). Copy the HTTP capabilities and transitive grants from the [events manifest](examples/events/package.blood) and [workspace](workspace.blood). Without a workspace, put grants in the application manifest. [Tandem](https://github.com/kevinkliimask/tandem/blob/main/server/package.blood) shows a Git install.
+For HTTP, add the adapter you use and the `http` dependency to `deps`. These declarations show both transports.
 
-Run `blood pkg lock` and `blood pkg fetch --frozen`. Commit `package.lock` with your application. For local Git dependencies only, set `BLOOD_PKG_ALLOW_LOCAL=1` when resolving sibling adapters. Run `make consumer` here to check both examples against the committed library.
+```blood
+Dep { name: "realtime.sse", source: .Git { url: "https://github.com/kevinkliimask/blood-realtime.git", tag: "v0.1.0", path: "sse" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+Dep { name: "realtime.ws", source: .Git { url: "https://github.com/kevinkliimask/blood-realtime.git", tag: "v0.1.0", path: "ws" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+```
+
+Use these grants in `workspace.blood` or in a standalone `package.blood`.
+
+```blood
+grants: [
+    Grant { via: ["http", "schedule"], caps: [.Clock] }
+    Grant { via: ["http", "tls"], caps: [.Fs] }
+    Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+]
+```
+
+Run `blood pkg lock` and `blood pkg fetch --frozen`. Commit `package.lock` with your app. Keep the adapters and core on the same release. The [example server](examples/events/) and [Tandem](https://github.com/kevinkliimask/tandem/blob/main/server/package.blood) show complete consumers.
 
 ## Run the server
 
@@ -72,7 +88,30 @@ See the [browser SDK](client/) for typed subscriptions and retry behavior.
 
 ## Manage a stream
 
-[History](src/history.blood) stores up to `capacity` entries, each at most `max_payload_bytes` UTF-8 bytes. Both limits must be positive. An oversized publish leaves the history and revision unchanged. Start a new generation after the final `u64` revision.
+In this [tested example](examples/reconnect/reconnect_tests.blood), A has been evicted but the viewer can still replay everything after it.
+
+```blood
+namespace reconnect
+
+test "a viewer at A recovers B through D after A is evicted" {
+    let log = realtime.History.new(7, 3, 64)?
+    let a = log.publish("A")?
+    let _ = log.publish("B")?
+    let _ = log.publish("C")?
+    let d = log.publish("D")?
+
+    let lines: Vec<str> = []
+    let result = log.replay(.Some(a)) { cursor, line =>
+        assert cursor.revision == lines.len() + 2
+        lines.push(line.to_owned())
+    }
+    assert result == realtime.Recovery.Replay { first: 2, last: 4 }
+    assert lines == ["B", "C", "D"]
+    assert log.window().recover(.Some(d)) == realtime.Recovery.Live
+}
+```
+
+Use a nonzero stream ID. [History](src/history.blood) stores up to `capacity` entries, each at most `max_payload_bytes` UTF-8 bytes. Both limits must be positive. An oversized publish leaves the history and revision unchanged. Start a new generation after the final `u64` revision.
 
 The retained window excludes its floor and includes its head. Authorize before calling `replay`. It lends each missing payload to the callback, oldest first. Call `.to_owned()` to keep one. The callback never runs for `Snapshot` or `Live`. Keep publications ordered behind replay.
 
