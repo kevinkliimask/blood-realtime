@@ -19,3 +19,72 @@ pub fn bench_recover(mut b: std.perf.Bencher) -> u64 {
     }
     checksum
 }
+
+priv layer BenchTime: Time {
+    fn now_ns() -> u64 { 0 }
+}
+
+priv layer BenchAccess: Access {
+    fn allows(_principal: u64, _channel: u64, _action: Action) -> bool { true }
+}
+
+// A fixed-size batch makes the checksum independent of calibration. Include
+// setup, JSON encoding, ring wrap, delivery and cleanup in each measurement.
+priv fn batch(readers: u64, payload: str) -> u64 fails { Error } {
+    provide { BenchAccess, BenchTime } {
+        let hub = Hub.new(Limits { capacity: 8, max_payload_bytes: 2048 })?
+        let feed = hub.open<str>(1, 1, .Ordered)?
+        let tabs: Vec<Subscription<str>> = []
+        for id in 0u64..readers { tabs.push(hub.join(id + 1, feed)?) }
+        let total = 0u64
+        for _ in 0u64..32u64 {
+            total += hub.publish(1, feed, payload)?.revision
+            for i in 0u64..readers {
+                let .Some(event) = hub.poll(i + 1, tabs[i])? else { fail .Closed }
+                total += event.cursor.revision + event.value.len()
+            }
+        }
+        total
+    }
+}
+
+/// Publish 32 strings of 1024 bytes each to an ordered feed with no readers.
+pub fn bench_publish(mut b: std.perf.Bencher) -> u64 {
+    let payload = std.text.repeat("x", 1024)
+    let sum = 0u64
+    while b.step() { sum = batch(0, payload) ?? 0u64 }
+    sum
+}
+
+/// Publish 32 short strings and poll 16 caught-up readers after each publish.
+pub fn bench_fanout(mut b: std.perf.Bencher) -> u64 {
+    let sum = 0u64
+    while b.step() { sum = batch(16, "event") ?? 0u64 }
+    sum
+}
+
+priv fn reconnect() -> u64 fails { Error } {
+    provide { BenchAccess, BenchTime } {
+        let hub = Hub.new(Limits { capacity: 8, max_payload_bytes: 64 })?
+        let feed = hub.open<str>(1, 7, .Ordered)?
+        for _ in 0u64..16u64 { let _ = hub.publish(1, feed, "event")? }
+        let total = 0u64
+        for _ in 0u64..16u64 {
+            let (tab, snapshot) = hub.follow(1, feed, "7:8")?
+            if snapshot.is_some() { fail .SnapshotRequired }
+            loop {
+                let .Some(event) = hub.poll(1, tab)? else { break }
+                total += event.cursor.revision
+            }
+            hub.close(tab)
+        }
+        total
+    }
+}
+
+/// Reconnect 16 times at the retention floor and consume eight edits each time.
+pub fn bench_reconnect(mut b: std.perf.Bencher) -> u64 {
+    let sum = 0u64
+    while b.step() { sum = reconnect() ?? 0u64 }
+    sum
+}

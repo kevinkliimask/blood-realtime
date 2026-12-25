@@ -1,2 +1,7 @@
 # A complete step covers replay lengths 64 through 1 and one live cursor.
 realtime.bench_recover	2081
+# 1..32, then the same sequence plus 5 payload bytes for each of 16 readers.
+realtime.bench_publish	528
+realtime.bench_fanout	11536
+# Sixteen applications of the retained suffix 9..16.
+realtime.bench_reconnect	1600
