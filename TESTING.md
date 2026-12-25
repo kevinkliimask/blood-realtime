@@ -40,3 +40,9 @@ Run comparable builds on the same idle machine. Alternate baseline and candidate
 Profile allocations and retained memory before optimizing a hot path. Put stable allocation budgets on a small test wrapper. Avoid wall-clock assertions in unit tests. For end-to-end runs, count offered, accepted and actually received events separately. Report losses, duplicates, wrong recipients and generator lag before interpreting latency.
 
 See Blood's [testing guide](https://github.com/anomalyco/blood/blob/v0.0.23/docs/guide/testing.md) and [performance guide](https://github.com/anomalyco/blood/blob/v0.0.23/docs/guide/perf.md).
+
+## WebSocket soak
+
+Build with `make example`, then run `node scripts/soak.mjs` with Node 22+ and port 8787 free. Use `--full` for the [manual workflow](.github/workflows/soak.yml). The full run takes about 31 minutes. It uses eight clients and 1 KiB JSON values at 50 publications per second. After each drain, four readers replay an edit and four check a snapshot. Every received ID and payload must match.
+
+On Linux the runner samples server RSS each minute and checks that descriptor and thread counts return to baseline after each cycle. Compare memory across the four drains. RSS includes allocator overhead and cannot establish a leak bound.
