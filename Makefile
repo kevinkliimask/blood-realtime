@@ -14,7 +14,7 @@ consumer:
 	@./scripts/consumer
 
 client:
-	node client/cursor.test.mjs
+	node --test client/*.test.mjs
 
 check:
 	$(BLOOD) check

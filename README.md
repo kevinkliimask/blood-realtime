@@ -2,7 +2,7 @@
 
 An experimental library for resuming live event streams in [Blood](https://blood-lang.org/).
 
-[Get started](#get-started) · [Run the server](#run-the-server) · [Testing](TESTING.md) · [Contributing](CONTRIBUTING.md)
+[Get started](#get-started) · [Run the server](#run-the-server) · [Browser client](#apply-ordered-events-in-a-browser) · [Testing](TESTING.md) · [Contributing](CONTRIBUTING.md)
 
 A build log disconnects at revision 40. When it reconnects, the build has reached 47. Can the server send just the missing lines, or does the viewer need fresh state?
 
@@ -89,19 +89,19 @@ The same log accepts WebSockets at `ws://127.0.0.1:8787/live`. With the server r
 
 ```sh
 node --input-type=module <<'JS'
-import { nextCursor } from './client/cursor.mjs'
-let cursor = null
-const socket = new WebSocket('ws://127.0.0.1:8787/live')
-socket.onopen = () => socket.send(JSON.stringify({ last: cursor?.id ?? '' }))
-socket.onmessage = ({ data }) => {
-  const { event, id, data: value } = JSON.parse(data)
-  const next = nextCursor(cursor, event, id)
-  if (!next) return
-  console.log(id, value)
-  cursor = next
-  if (event === 'snapshot') socket.send(JSON.stringify('Hello from WebSocket'))
-  if (event === 'update') socket.close()
-}
+import { socketStream } from './client/realtime.mjs'
+
+let sent = false
+const socket = socketStream('ws://127.0.0.1:8787/live', {
+  onSnapshot(lines, cursor) {
+    console.log(cursor.id, lines)
+    if (!sent) sent = socket.send('Hello from WebSocket')
+  },
+  onUpdate(line, cursor) {
+    console.log(cursor.id, line)
+    socket.close()
+  }
+})
 JS
 ```
 
@@ -205,38 +205,34 @@ Allow up to 65,456 bytes per JSON value in the 65,536-byte socket queue. Bound s
 
 ### Apply ordered events in a browser
 
-Serve [cursor.mjs](client/cursor.mjs) with your app as a JavaScript module. It has no dependencies. Keep a cursor per ordered feed and start with `null` on a fresh page. The following example tracks the last eight lines from the log server on the same origin.
+Serve [realtime.mjs](client/realtime.mjs) beside your application. This dependency-free module uses native EventSource or WebSocket. The log server above only serves data.
 
 ```js
-import { nextCursor } from './cursor.mjs'
+import { eventStream } from './realtime.mjs'
 
-let cursor = null
 let lines = []
-function follow() {
-  const source = new EventSource('/events')
-  function receive({ type, lastEventId, data }) {
-    try {
-      const next = nextCursor(cursor, type, lastEventId)
-      if (!next) return
-      const value = JSON.parse(data)
-      const batch = type === 'snapshot' ? value : [value]
-      if (!Array.isArray(batch) || !batch.every(line => typeof line === 'string')) {
-        throw new TypeError('Invalid log data')
-      }
-      lines = type === 'snapshot' ? batch : [...lines, value].slice(-8)
-      cursor = next
-    } catch {
-      source.close()
-      setTimeout(follow, 1000)
+const log = eventStream('/events', {
+  onSnapshot(batch) {
+    if (!Array.isArray(batch) || !batch.every(line => typeof line === 'string')) {
+      throw new TypeError('Invalid log')
     }
+    lines = batch
+  },
+  onUpdate(line) {
+    if (typeof line !== 'string') throw new TypeError('Invalid line')
+    lines = [...lines, line].slice(-8)
   }
-  source.addEventListener('snapshot', receive)
-  source.addEventListener('update', receive)
-}
-follow()
+})
 ```
 
-`nextCursor` returns the original `id`, a decimal `stream` string and a `bigint` revision. A repeated update returns `null`. The helper throws on gaps, malformed IDs, updates from a different stream and older snapshots of the same stream. A snapshot can replace the generation or refresh the current revision. Validate your own payloads and save the cursor only after applying them. Handle presence and other replaceable signals separately.
+Both transports call `onSnapshot(data, next)` and `onUpdate(data, next)` synchronously. Validate before mutating your view. The subscription's `cursor` starts at `null` and advances after the handler succeeds. It contains the exact `id`, a decimal `stream` string and a `bigint` revision. Duplicate updates are ignored. A gap, invalid ID, stale snapshot or thrown handler requests a new snapshot and preserves the last applied cursor. The client cannot undo partial changes inside a handler.
+
+- Use `signals: { pointer(data, cursor) { ... } }` for named JSON signals. They never advance the cursor. The supplied cursor is null until a snapshot is applied. Use `reset()` for fresh state and `close()` to stop permanently.
+- EventSource retries with its last ID. `onOpen()` reports an open connection and `onClose()` reports a terminal failure. When payloads include a revision, check it in `validateUpdate(data, id, current)` and throw on mismatch. The browser can inherit an earlier ID when a frame omits its own.
+- [socketStream](#try-a-websocket) expects JSON `{event, id, data}` frames. It adds `last` to the fields from `hello()` on each open. Use `reconnect()` to retry from the applied position. An optional async `beforeReconnect(signal)` can refresh a session. `send(value)` accepts JSON only when open with no buffered writes. A false result leaves retry or coalescing to the caller.
+- `onRetry(error)` reports recovery. A dropped connection can retry without an error argument. `retryMs` defaults to 1000 for client-managed retries. Native SSE retry timing belongs to the browser.
+
+For a custom transport, `nextCursor(current, event, id)` returns the next position, returns null on duplicate updates and throws on invalid transitions.
 
 ### Show live pointers alongside ordered edits
 

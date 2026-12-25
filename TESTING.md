@@ -10,7 +10,7 @@ Choose the smallest test that observes a subscriber-visible failure. Use a test 
 | Reproduce a seed | `.tools/blood test -k 'retained suffix' --seed 17` |
 | Adapters and consumers | `.tools/blood test sse/`, `.tools/blood test ws/`, `.tools/blood test examples/events/` |
 | Style, tests, ownership, types and lint | `make verify` |
-| JavaScript client with Node | `make client` |
+| JavaScript client with Node 22+ | `make client` |
 | Also build the server, run release and guard tests, sweep seeds and check benchmark sums | `make extended` |
 | Install both examples outside the workspace from committed Git HEAD | `make consumer` |
 

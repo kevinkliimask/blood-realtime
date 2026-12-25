@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { nextCursor } from './cursor.mjs'
+import { nextCursor } from './realtime.mjs'
 
 // Keep both fields exact, including revisions beyond Number.MAX_SAFE_INTEGER.
 const stream = '18446744073709551615'
