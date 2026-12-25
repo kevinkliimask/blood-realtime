@@ -10,7 +10,7 @@ Choose the smallest test that observes a subscriber-visible failure. Use a test 
 | Reproduce a seed | `.tools/blood test -k 'retained suffix' --seed 17` |
 | Adapters and consumers | `.tools/blood test sse/`, `.tools/blood test ws/`, `.tools/blood test examples/events/` |
 | Style, tests, ownership, types and lint | `make verify` |
-| JavaScript client with Node 22+ | `make client` |
+| Browser SDK, generated files and TypeScript declarations (Node 22+, npm) | `make client` |
 | Also build the server, run release and guard tests, sweep seeds and check benchmark sums | `make extended` |
 | Install both examples outside the workspace from committed Git HEAD | `make consumer` |
 
@@ -18,9 +18,9 @@ For setup changes use a clean checkout and `export BLOOD_CACHE_DIR="$(mktemp -d)
 
 ## Recovery checks
 
-Run [the server](README.md#run-the-server) locally. Compare actual payloads and IDs against an uninterrupted reader. Use a deadline to detect a hang and observed events to establish delivery.
+Run [the server](GUIDE.md#run-the-server) locally. Compare actual payloads and IDs against an uninterrupted reader. Use a deadline to detect a hang and observed events to establish delivery.
 
-- **Replay.** Disconnect after one update, publish two more and resume over [WebSocket](README.md#try-a-websocket) with the SSE ID. Repeat in reverse. Nine missed updates require a snapshot of the last eight lines. Restarting requires an empty snapshot with a new generation.
+- **Replay.** Disconnect after one update, publish two more and resume over [WebSocket](GUIDE.md#try-a-websocket) with the SSE ID. Repeat in reverse. Nine missed updates require a snapshot of the last eight lines. Restarting requires an empty snapshot with a new generation.
 - **Browser.** Deliver an update twice, then skip a revision or send an invalid snapshot ID. Expect one application, then recovery with the last valid view intact. Disconnect during recovery. Check the next applied ID and test native EventSource retry separately from reload.
 - **Access.** Revoke two tabs mid-replay. Reject both a copied ID and a fresh join. Drop unsent snapshots. Other principals must continue receiving updates. Reuse a slot and deliver its old close callback to check generation isolation.
 - **Pressure.** Block a reader, publish until it falls behind, then stop publishing. Expect disconnection without another write. Resume at the last applied ID and verify the exact suffix or a snapshot. Check reader counts and queued bytes return to zero.

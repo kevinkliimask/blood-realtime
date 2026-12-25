@@ -15,6 +15,8 @@ If the same problem occurs in a minimal standalone Blood package, stop and bring
 3. Make the smallest change that fixes the behavior. Keep the public example, documentation and tests in step.
 4. Run `make verify`. Run `make extended` for changes to ordering, lifetimes, decoding or recovery. See [TESTING.md](TESTING.md) for measurement guidance.
 
+For the [browser SDK](client/), edit `client/src/realtime.mts`. Run `make client-build` and `make client` with Node 22+ and npm. Commit both generated files.
+
 ## Code style
 
 Use the [Blood style guide](https://github.com/anomalyco/blood/blob/v0.0.23/docs/guide/style.md) and [naming guide](https://github.com/anomalyco/blood/blob/v0.0.23/docs/guide/naming.md). Use explicit visibility. Put attributes on their own lines and keep related tests beside the code. Give each public declaration a short contract, including who owns state and what can fail.
