@@ -10,7 +10,7 @@ Resume ordered event streams in [Blood](https://blood-lang.org/) over SSE or Web
 Run a complete disconnect and replay on your machine. You need Node 22+, Make, Git, curl, tar, shasum and Clang 16+ on [a supported platform](https://github.com/anomalyco/blood/tree/v0.0.23#readme).
 
 ```sh
-git clone --branch v0.1.0 --depth 1 https://github.com/kevinkliimask/blood-realtime.git
+git clone --branch v0.2.0 --depth 1 https://github.com/kevinkliimask/blood-realtime.git
 cd blood-realtime
 make setup
 make demo
@@ -21,10 +21,10 @@ The [demo](examples/events/demo.mjs) starts a temporary server on `127.0.0.1:878
 Already using Blood 0.0.23? Add the dependency-free [core](src/package.blood) in your project.
 
 ```sh
-blood pkg add github:kevinkliimask/blood-realtime@v0.1.0 --path src --name realtime
+blood pkg add github:kevinkliimask/blood-realtime@v0.2.0 --path src --name realtime
 ```
 
-For a browser app, install the [TypeScript and JavaScript SDK](client/) with `npm install blood-realtime@0.1.0`.
+For a browser app, install the [TypeScript and JavaScript SDK](client/) with `npm install blood-realtime@0.2.0`.
 
 [Server integration](GUIDE.md) · [Examples](examples/)
 

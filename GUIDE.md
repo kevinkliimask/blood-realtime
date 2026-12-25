@@ -5,14 +5,14 @@
 From a Blood 0.0.23 package, add the core with its declared package name.
 
 ```sh
-blood pkg add github:kevinkliimask/blood-realtime@v0.1.0 --path src --name realtime
+blood pkg add github:kevinkliimask/blood-realtime@v0.2.0 --path src --name realtime
 ```
 
 For HTTP, add the adapter you use and the `http` dependency to `deps`. These declarations show both transports.
 
 ```blood
-Dep { name: "realtime.sse", source: .Git { url: "https://github.com/kevinkliimask/blood-realtime.git", tag: "v0.1.0", path: "sse" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-Dep { name: "realtime.ws", source: .Git { url: "https://github.com/kevinkliimask/blood-realtime.git", tag: "v0.1.0", path: "ws" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+Dep { name: "realtime.sse", source: .Git { url: "https://github.com/kevinkliimask/blood-realtime.git", tag: "v0.2.0", path: "sse" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+Dep { name: "realtime.ws", source: .Git { url: "https://github.com/kevinkliimask/blood-realtime.git", tag: "v0.2.0", path: "ws" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
 Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
 ```
 
@@ -145,6 +145,19 @@ Supply `realtime.Access` and `realtime.Time`. Use an authenticated principal and
 Other feeds keep their pending reservations. Caught-up readers on the publishing feed get priority. Eviction of unread ordered data, expiry of unread data or exceeding a pending budget detaches the affected tab. Its next poll fails with `Closed`. Reconnect from the last applied ID.
 
 Call `expire()` on idle ticks to release old data without resetting revisions. Check registration after expiry and publication, even for blocked readers. `close` releases a subscription and is safe to repeat. `retire` frees a generation and its topic slot.
+
+### Monitor delivery
+
+Read `hub.stats()` under the hub owner. It returns a copy of four lifetime counters. Export them outside the lock alongside the current `subscriptions()` and `pending_bytes()`.
+
+| Counter | Increments for |
+| --- | --- |
+| `dropped_subscriptions` | Each tab detached by lost history or pending-byte pressure. Explicit closes, revocations and retirements are excluded. |
+| `replays` | Each successful `resume` or `follow` that registers a nonempty replay, regardless of its length. |
+| `snapshots` | Each successful `follow` that returns a snapshot cursor. |
+| `expired_events` | Each stored event removed by the age limit. Replacing a value or overwriting a full ring does not count. |
+
+These counters describe server decisions. Client receipt requires separate measurement. Reading them leaves the hub unchanged. They stop at `u64.MAX` and start at zero on a new hub.
 
 ## SSE
 

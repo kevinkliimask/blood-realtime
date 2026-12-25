@@ -3,14 +3,14 @@
 Install the [browser SDK](https://www.npmjs.com/package/blood-realtime) from npm.
 
 ```sh
-npm install blood-realtime@0.1.0
+npm install blood-realtime@0.2.0
 ```
 
-For a plain browser module, serve [realtime.mjs](https://github.com/kevinkliimask/blood-realtime/releases/download/v0.1.0/realtime.mjs) beside your app and import from `'./realtime.mjs'`. The package includes TypeScript declarations and has no runtime dependencies.
+For a plain browser module, serve [realtime.mjs](https://github.com/kevinkliimask/blood-realtime/releases/download/v0.2.0/realtime.mjs) beside your app and import from `'./realtime.mjs'`. The package includes TypeScript declarations and has no runtime dependencies.
 
 ## Subscribe with EventSource
 
-The [log server](https://github.com/kevinkliimask/blood-realtime/blob/v0.1.0/GUIDE.md#run-the-server) serves data. This example assumes the app serves `/events` on the same origin.
+The [log server](https://github.com/kevinkliimask/blood-realtime/blob/v0.2.0/GUIDE.md#run-the-server) serves data. This example assumes the app serves `/events` on the same origin.
 
 ```js
 import { eventStream } from 'blood-realtime'
@@ -51,7 +51,7 @@ function pointAt(x: number, y: number) {
 }
 ```
 
-The server sends JSON `{event, id, data}` frames. On each open the SDK adds `last` to the synchronous fields from `hello()`. `send` returns false when disconnected or a write is buffered. The caller decides when to retry or coalesce. A successful send confirms local acceptance only. [Runnable log example](https://github.com/kevinkliimask/blood-realtime/blob/v0.1.0/GUIDE.md#try-a-websocket)
+The server sends JSON `{event, id, data}` frames. On each open the SDK adds `last` to the synchronous fields from `hello()`. `send` returns false when disconnected or a write is buffered. The caller decides when to retry or coalesce. A successful send confirms local acceptance only. [Runnable log example](https://github.com/kevinkliimask/blood-realtime/blob/v0.2.0/GUIDE.md#try-a-websocket)
 
 ## Recovery
 
@@ -59,8 +59,14 @@ The server sends JSON `{event, id, data}` frames. On each open the SDK adds `las
 - Duplicate updates are ignored. Gaps, invalid IDs, stale snapshots and failed handlers trigger a fresh snapshot. The last applied cursor stays visible. The SDK cannot undo changes made inside a handler.
 - Signals never advance the cursor. Their second argument is `null` until the current subscription has applied a snapshot.
 - EventSource handles network retries. `onOpen` reports an open connection and `onClose` a terminal failure. A frame missing its ID can inherit the previous one. If payloads include revisions, check them in `validateUpdate(data, id, current)` before duplicate suppression.
-- On WebSocket, `reconnect()` retries from the applied position. An async `beforeReconnect(signal)` can refresh the session. `onRetry(error)` reports recovery, sometimes without an error argument. SDK retries default to `retryMs: 1000`.
+- On WebSocket, `reconnect()` retries from the applied position. An async `beforeReconnect(signal)` can refresh the session. `onRetry(error)` reports recovery, sometimes without an error argument.
 - Call `reset()` for fresh state or `close()` to stop permanently. For a custom transport, `nextCursor(current, event, id)` returns the next position or `null` for duplicates and throws on invalid transitions.
+
+### Retry timing
+
+WebSocket reconnects and EventSource recovery after an application error use exponential backoff with jitter. Each subscription starts with a one-second ceiling. Each retry waits randomly between half the ceiling and the ceiling, then doubles the ceiling up to 30 seconds. Applying a snapshot or update resets it. Opening the connection, duplicates and signals leave it unchanged. The browser controls ordinary EventSource network retries.
+
+In 0.2, `retryMs` sets the initial ceiling in milliseconds. Use an integer from 1 to 30000. Zero and other out-of-range values throw a `RangeError`.
 
 ## Development
 
