@@ -2,8 +2,6 @@
 
 Resume ordered event streams in [Blood](https://blood-lang.org/) over SSE or WebSockets. The library keeps a bounded history in memory. Your app supplies authentication, a clock and snapshots.
 
-**[Try Tandem](https://blood-tandem.vercel.app/)** in two browser profiles. Edit a note and watch the other cursor move. Anyone can edit the board, so use sample content. [Tandem source](https://github.com/kevinkliimask/tandem)
-
 ## How recovery works
 
 A viewer disconnects at revision 40. The log reaches 47 before they return.
@@ -45,6 +43,10 @@ test "a viewer at A recovers B through D after A is evicted" {
     assert log.window().recover(.Some(d)) == realtime.Recovery.Live
 }
 ```
+
+## Demo
+
+[Tandem](https://blood-tandem.vercel.app/) is a shared whiteboard built with Blood Realtime. Open it in two browser profiles to see edits and cursors sync. Anyone can edit the board, so use sample content. [View the source](https://github.com/kevinkliimask/tandem)
 
 ## Build an application
 
