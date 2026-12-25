@@ -11,6 +11,7 @@ Test what the subscriber can observe. Keep a test when it catches a plausible re
 | Exercise the HTTP consumer | `.tools/blood test examples/events/` |
 | Build the loopback HTTP server | `make example` |
 | Mix ordered edits with pointer positions | `.tools/blood test examples/events/presence_tests.blood` |
+| Close one tab and expire the last tab on a test clock | `.tools/blood test -k 'client heartbeat'` |
 | Check roster access, revocation and subscription eviction | `.tools/blood test src/access_tests.blood` |
 | Check signal renewal, explicit removal and expiry | `.tools/blood test src/signal_tests.blood` |
 | Check WebSocket upgrades, framing, timeouts and loopback I/O | `.tools/blood test ws/` |

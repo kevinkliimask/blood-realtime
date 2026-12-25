@@ -216,6 +216,8 @@ The [shared canvas example](examples/events/presence_tests.blood) uses one HTTP 
 
 Give all tabs in the same authenticated session the same principal. With one edit subscription per tab, `hub.members(server, edits)?` returns one row per person and a tab count. Closing one of two tabs leaves that person online. Keep display names and pointers in the application and share only the fields other viewers may see.
 
+An SSE heartbeat travels from server to browser. To detect a silent browser, ask the client to renew a per-connection lease with an authenticated HTTP request. Match the principal, feed and full connection generation before renewing. Use a separate `Signal` for the lease. When it expires, explicitly close that subscription and its socket before recomputing membership. A reconnect gets a fresh lease. Allow for browsers slowing down timers in background tabs.
+
 An overloaded tab can lose its reader while its socket is still open. After publishing or expiring history, use `hub.registered(subscription)` on a server-owned handle to remove that tab's pointer without consuming an edit. Registration alone says nothing about client receipt. Continue to authorize reads through `poll`.
 
 Keep a [`realtime.Signal<T>`](src/signal.blood) per authenticated tab for short-lived state such as a pointer or typing indicator. `Signal.new<Position>(5_000)?` starts empty with a five-second lifetime. Use monotonic milliseconds from the server throughout. A zero lifetime fails with `InvalidLimits`. Each signal owns at most one value. Limit the number of tabs and validate each input before storing it.

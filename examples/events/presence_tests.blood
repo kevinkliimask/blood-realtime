@@ -35,6 +35,30 @@ test "one person stays online until their last tab leaves" {
     }
 }
 
+test "a client heartbeat keeps only its own SSE tab present until the deadline" {
+    provide { Participants, std.sys.Clock.Test } {
+        let hub = realtime.Hub.new(realtime.Limits { capacity: 4, max_payload_bytes: 64 })?
+        let edits = hub.open<str>(1, 7, .Ordered)?
+        let a = http.ConnId { slot: 1, gen: 1 }
+        let b = http.ConnId { slot: 2, gen: 1 }
+        let (first, _) = realtime.sse.connect(mut hub, edits, 1, a, "7:0", "")?
+        let (last, _) = realtime.sse.connect(mut hub, edits, 1, b, "7:0", "")?
+        let lease = realtime.Signal.new<http.ConnId>(30_000)?
+        assert lease.update(.Some(b), std.sys.Clock.now() / 1_000_000)
+        assert hub.members(9, edits)? == [realtime.Member { principal: 1, subscriptions: 2 }]
+        first.close(mut hub)
+        std.sys.Clock.Test.advance(std.time.seconds(20))
+        assert !lease.update(.Some(b), std.sys.Clock.now() / 1_000_000)
+        std.sys.Clock.Test.advance(std.time.seconds(10))
+        assert !lease.expire(std.sys.Clock.now() / 1_000_000)
+        assert hub.members(9, edits)? == [realtime.Member { principal: 1, subscriptions: 1 }]
+        std.sys.Clock.Test.advance(std.time.seconds(20))
+        if lease.expire(std.sys.Clock.now() / 1_000_000) { last.close(mut hub) }
+        assert hub.members(9, edits)?.is_empty()
+        assert !last.registered(hub) && hub.subscriptions() == 0
+    }
+}
+
 test "a quiet tab drops out of the pointer roster without losing ordered edits" {
     provide { Participants, std.sys.Clock.Fixed } {
         let hub = realtime.Hub.new(realtime.Limits { capacity: 4, max_payload_bytes: 128 })?
