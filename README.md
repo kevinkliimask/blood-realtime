@@ -4,6 +4,8 @@ An experimental library for resuming live event streams in [Blood](https://blood
 
 [Get started](#get-started) · [Run the server](#run-the-server) · [Browser client](#apply-ordered-events-in-a-browser) · [Testing](TESTING.md) · [Contributing](CONTRIBUTING.md)
 
+**[Try Tandem](https://blood-tandem.vercel.app/)**, a shared whiteboard built with Blood Realtime. Open it in two browser profiles to see live cursors and edit the same note. Anyone can edit the public board, so use sample content only. [Explore the source](https://github.com/kevinkliimask/tandem).
+
 A build log disconnects at revision 40. When it reconnects, the build has reached 47. Can the server send just the missing lines, or does the viewer need fresh state?
 
 The [core package](src/package.blood) keeps bounded history and delivers typed events in memory. It has no external dependencies or host capabilities. The optional [SSE](sse/) and [WebSocket](ws/) adapters share a resume cursor and work with a Blood HTTP reactor. The application supplies the clock, authentication, access policy and snapshots.
@@ -25,7 +27,9 @@ When upgrading an existing checkout, move the previous `.tools/` directory aside
 
 ## Use from another project
 
-Pin the same full Git commit for each package. To try the core from a separate directory, set `repo` to an absolute path to this checkout after setup. Run the following in a new, empty directory outside any Blood workspace.
+Use `https://github.com/kevinkliimask/blood-realtime.git` and pin the same full Git commit for each package. See [Tandem’s manifest](https://github.com/kevinkliimask/tandem/blob/main/server/package.blood) for the core and WebSocket dependencies.
+
+To try the core from a separate directory, set `repo` to an absolute path to this checkout after setup. Run the following in a new, empty directory outside any Blood workspace.
 
 ```sh
 repo=/absolute/path/to/blood-realtime
