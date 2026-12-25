@@ -8,16 +8,20 @@ A build log disconnects at revision 40. When it reconnects, the build has reache
 
 The [core package](src/package.blood) keeps bounded history and delivers typed events in memory. It has no external dependencies or host capabilities. The optional [SSE](sse/) and [WebSocket](ws/) adapters share a resume cursor and work with a Blood HTTP reactor. The application supplies the clock, authentication, access policy and snapshots.
 
+Each feed has its own revision sequence. For example, a shared board can replay ordered edits from `7:40` while a separate feed replaces its pointer positions. Moving a pointer never advances the edit cursor. If the board is rebuilt under a new stream ID, the old cursor requires a snapshot even when the revision numbers match.
+
 ## Get started
 
-From a checkout, use Make, Git, curl, tar, shasum and Clang 16 or newer. The setup script supports Apple silicon on macOS 15+ and Linux on x86-64-v3 or ARM64. See [Blood's prerequisites](https://github.com/anomalyco/blood/tree/v0.0.19#readme).
+From a checkout, use Make, Git, curl, tar, shasum and Clang 16 or newer. The setup script supports Apple silicon on macOS 15+ and Linux on x86-64-v3 or ARM64 (glibc 2.27+). See [Blood's prerequisites](https://github.com/anomalyco/blood/tree/v0.0.23#readme).
 
 ```sh
 make setup
 make verify
 ```
 
-Setup verifies and installs Blood 0.0.19 under `.tools/`, links its [agent skill](https://github.com/anomalyco/blood/tree/v0.0.19/skills/blood) locally and fetches the HTTP dependencies pinned in [package.lock](package.lock). No shell profile changes are needed.
+Setup verifies and installs Blood 0.0.23 under `.tools/`, links its [agent skill](https://github.com/anomalyco/blood/tree/v0.0.23/skills/blood) locally and fetches the HTTP dependencies pinned in [package.lock](package.lock). No shell profile changes are needed.
+
+When upgrading an existing checkout, move the previous `.tools/` directory aside before running `make setup`. Blood now stores workspace builds in the user cache and ignores the old `.blood/` directory.
 
 ## Run the server
 
@@ -171,7 +175,9 @@ The optional `realtime.sse` package depends on Blood's `http` package. See the [
 
 While `reactor.stream_queued(stream.conn)` reports unsent bytes, pause polling that reader and continue serving the others. Call `hub.expire()` on idle ticks. After expiry or a publish, check `stream.registered(hub)` even for blocked readers. If it returns false, discard any unsent snapshot and close that connection immediately. This lets a reader recover even when the final event pushed it past the retention limit. Resume with the last ID the client actually received.
 
-Event data is JSON. IDs contain two unsigned decimal integers, `stream:revision`. Preserve the ID as text in the browser so large values stay exact. Missing, malformed, expired, foreign and future IDs produce a replacement snapshot. A current ID waits for live data. [EventSource](https://html.spec.whatwg.org/multipage/server-sent-events.html#the-last-event-id-header) sends its last ID on automatic retry. Reloading creates a new EventSource with no such position. If the application cannot apply an ordered event, reconnect with a fresh EventSource to request a snapshot.
+Event data is JSON. IDs contain two unsigned decimal integers, `stream:revision`. Preserve the ID as text in the browser so large values stay exact. [EventSource](https://html.spec.whatwg.org/multipage/server-sent-events.html#the-last-event-id-header) sends its last ID on automatic retry. Reloading creates a new EventSource with no such position. If the application cannot apply an ordered event, reconnect with a fresh EventSource to request a snapshot.
+
+The SSE adapter and the WebSocket example use [`hub.follow`](src/follow.blood) for ordered recovery. Missing or malformed IDs request a snapshot with `Snapshot` and `Join` permission. A well-formed ID requires `Join` and `Replay` first. A current ID waits for live data. An expired, foreign or future position also requires `Snapshot` to replace the state. A denial or a pending-byte limit ends the attempt without a snapshot.
 
 The adapter caps each encoded JSON value at 65,456 bytes, leaving space for framing in the 65,536-byte socket queue. Bound application inputs before encoding. A stalled write times out after 10 seconds. An idle stream receives a comment heartbeat every 5 seconds. A full socket queue disconnects that viewer. Size the hub's payload limit and the application's snapshot to fit, and bound any batches the application holds outside the hub.
 
@@ -238,7 +244,7 @@ Signal names accept 1–48 ASCII letters, digits, hyphens or underscores. The ad
 
 ## Serve WebSocket clients
 
-The [log example](examples/events/socket.blood) uses one nonblocking socket per viewer. The application defines the message format, authenticates the connection and authorizes each command. The sample trusts local callers. Use cleartext loopback only for this example. Blood 0.0.19 rejects upgrades in its TLS exchange loop.
+The [log example](examples/events/socket.blood) uses one nonblocking socket per viewer. The application defines the message format, authenticates the connection and authorizes each command. The sample trusts local callers. Use cleartext loopback only for this example. Blood 0.0.23 rejects upgrades in its TLS exchange loop.
 
 1. Validate the host, origin and credentials. Return `realtime.ws.upgrade(req)` on a streaming GET route. To carry an authenticated principal ID into `Exchange.on_upgrade`, pass it as the second argument and read `flight.raw()` in the callback. This application tag defaults to zero. Hand the detached connection to its owner through a bounded channel. Return it to the dispatcher if the handoff fails. [The example exchange](examples/events/main.blood) shows both paths.
 2. Call `realtime.ws.Socket.open(move conn, now_ms)` on a detached connection from the cleartext socket reactor. Use monotonic milliseconds. On each tick, call `socket.receive(now_ms)` a bounded number of times. Validate the returned text before acting on it. `None` means try again on a later tick.

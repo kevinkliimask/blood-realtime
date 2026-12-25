@@ -38,7 +38,7 @@ priv fn advance(mut peer: Peer, state: std.sync.Mutex<Log>, now: u64)
     if peer.socket.receive(now)? is .Some(text) {
         if peer.reader.is_none() {
             let request = std.json.decode<Resume>(text) ?? fail .InvalidPayload
-            let (sub, first) = std.sync.Mutex.with_try<Log, (realtime.Subscription<str>, Option<Snapshot>)>(state,
+            let (sub, first) = std.sync.Mutex.with<Log, (realtime.Subscription<str>, Option<Snapshot>)>(state,
                 |mut log: Log| -> (realtime.Subscription<str>, Option<Snapshot>) {
                     subscribe(mut log, request.last)?
                 })
@@ -52,7 +52,7 @@ priv fn advance(mut peer: Peer, state: std.sync.Mutex<Log>, now: u64)
     if peer.reader is .Some(sub) && peer.socket.pending_bytes() == 0 {
         // At most eight 1 KiB lines plus framing per tick. No I/O under the lock.
         for _ in 0u64..WINDOW {
-            let next = std.sync.Mutex.with_try<Log, Option<realtime.Event<str>>>(state,
+            let next = std.sync.Mutex.with<Log, Option<realtime.Event<str>>>(state,
                 |mut log: Log| -> Option<realtime.Event<str>> { log.hub.poll(1, sub)? })
             let .Some(entry) = next else { break }
             peer.socket.queue(Update { id: entry.cursor.id(), data: entry.value })?

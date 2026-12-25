@@ -157,17 +157,10 @@ priv fn remove_empty(mut h: Hub) {
     h.viewers.retain { v => !v.tabs.is_empty() }
 }
 
-// TODO(anomalyco/blood#366): Refactor these calls to v.tabs.retain in the
-// viewer loops once the pinned compiler supports indexed mut receivers.
-// Check enqueue_viewer's captured counters separately. See CONTRIBUTING.md.
-priv fn retain_tabs(mut v: Viewer, keep: Reader -> bool) {
-    v.tabs.retain(keep)
-}
-
 /// Retire the feed and all of its subscriptions together.
 pub fn Hub.retire<T>(mut h: Hub, feed: Feed<T>) {
     for v in mut h.viewers {
-        retain_tabs(mut v) { r => r.seen.stream != feed.stream }
+        v.tabs.retain { r => r.seen.stream != feed.stream }
     }
     remove_empty(mut h)
     h.topics.retain { t => t.history.window().stream != feed.stream }
@@ -177,7 +170,7 @@ pub fn Hub.retire<T>(mut h: Hub, feed: Feed<T>) {
 pub fn Hub.revoke<T>(mut h: Hub, principal: u64, feed: Feed<T>) {
     for v in mut h.viewers {
         if v.principal == principal {
-            retain_tabs(mut v) { r => r.seen.stream != feed.stream }
+            v.tabs.retain { r => r.seen.stream != feed.stream }
         }
     }
     remove_empty(mut h)
@@ -187,7 +180,7 @@ pub fn Hub.revoke<T>(mut h: Hub, principal: u64, feed: Feed<T>) {
 pub fn Hub.close<T>(mut h: Hub, sub: Subscription<T>) {
     for v in mut h.viewers {
         if v.principal == sub.principal {
-            retain_tabs(mut v) { r => r.id != sub.id || r.seen.stream != sub.feed.stream }
+            v.tabs.retain { r => r.id != sub.id || r.seen.stream != sub.feed.stream }
         }
     }
     remove_empty(mut h)
@@ -195,7 +188,7 @@ pub fn Hub.close<T>(mut h: Hub, sub: Subscription<T>) {
 
 priv fn detach_behind(mut h: Hub, window: Window) {
     for v in mut h.viewers {
-        retain_tabs(mut v) { r => r.seen.stream != window.stream || r.seen.revision >= window.floor }
+        v.tabs.retain { r => r.seen.stream != window.stream || r.seen.revision >= window.floor }
     }
     remove_empty(mut h)
 }
@@ -318,6 +311,8 @@ priv fn enqueue(mut h: Hub, previous: Cursor, bytes: u64, delivery: Delivery) {
     remove_empty(mut h)
 }
 
+// TODO: Inline into enqueue when retain on an indexed viewer can update
+// the captured byte budget. See CONTRIBUTING.md and anomalyco/blood#577.
 priv fn enqueue_viewer(mut v: Viewer, previous: Cursor, bytes: u64, ready: bool,
     per_viewer: u64, remaining: u64) -> u64 {
     let room = per_viewer

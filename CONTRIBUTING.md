@@ -17,9 +17,9 @@ If the same problem occurs in a minimal standalone Blood package, stop and bring
 
 ## Code style
 
-Use the [Blood style guide](https://github.com/anomalyco/blood/blob/v0.0.19/docs/guide/style.md) and [naming guide](https://github.com/anomalyco/blood/blob/v0.0.19/docs/lexicon.md). Use explicit visibility. Put attributes on their own lines and keep related tests beside the code. Give each public declaration a short contract, including who owns state and what can fail.
+Use the [Blood style guide](https://github.com/anomalyco/blood/blob/v0.0.23/docs/guide/style.md) and [naming guide](https://github.com/anomalyco/blood/blob/v0.0.23/docs/guide/naming.md). Use explicit visibility. Put attributes on their own lines and keep related tests beside the code. Give each public declaration a short contract, including who owns state and what can fail.
 
-EditorConfig sets LF, final newlines and four spaces in Blood. `make style` checks those conventions on tracked and new source files. Blood 0.0.19 has no standalone format command. For supported lint fixes, preview `.tools/blood lint --fix --dry-run` and inspect the resulting diff if you apply fixes.
+EditorConfig sets LF, final newlines and four spaces in Blood. `make style` checks those conventions on tracked and new source files. Blood 0.0.23 has no standalone format command. For supported lint fixes, preview `.tools/blood lint --fix --dry-run` and inspect the resulting diff if you apply fixes.
 
 ## Send a change
 
@@ -27,8 +27,6 @@ Keep the diff focused on one observable outcome. Explain how to reproduce it and
 
 Use Conventional Commits, for example `fix: recover from the last evicted revision`. The API is experimental. Remove obsolete paths and update callers in the same change.
 
-## Follow-up for indexed mutation in Blood
+## Follow-up for captured counters
 
-Refactor the tab filtering in [hub.blood](src/hub.blood) when the pinned compiler supports it. Blood 0.0.19 refuses `v.tabs.retain { ... }` inside `for v in mut h.viewers` during block expansion ([issue 366](https://github.com/anomalyco/blood/issues/366)). The helper gives `retain` a local receiver.
-
-On a toolchain upgrade, try the direct call and remove `retain_tabs` when it passes. Check `enqueue_viewer` separately. [Upstream fix 577](https://github.com/anomalyco/blood/pull/577) covers ordinary predicates, while updates to captured byte counters still require expansion. Only fold that loop back into `enqueue` once the counter updates compile and the pending-byte tests pass. Run `make extended` to verify both paths.
+Blood 0.0.23 supports direct tab filtering inside the viewer loop. [Upstream fix 577](https://github.com/anomalyco/blood/pull/577) still requires block expansion when a predicate changes a captured local. Keep `enqueue_viewer` in [hub.blood](src/hub.blood) until the loop can update the remaining byte budget directly. On a toolchain upgrade, try folding it into `enqueue` and run the pending-byte tests and `make extended`.

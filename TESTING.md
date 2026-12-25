@@ -40,7 +40,7 @@ For regressions, demonstrate the failure before fixing it. Prefer extending a fo
 
 ## Verify setup
 
-For changes to setup, start with a clean checkout and an empty Blood package cache. A new checkout can still reuse a cache under your home directory. Blood 0.0.19 uses `pkg fetch` to download the revisions in `package.lock`. The subsequent `pkg fetch --frozen` checks the cached graph without downloading anything. Run `make setup` twice, then `git diff --exit-code -- package.lock` and `make extended`.
+For changes to setup, start with a clean checkout and an empty Blood package cache. Run `export BLOOD_CACHE_DIR="$(mktemp -d)"` in a fresh shell to isolate the cache. Blood 0.0.23 uses `pkg fetch` to download the revisions in `package.lock`. The subsequent `pkg fetch --frozen` checks the cached graph without downloading anything. Run `make setup` twice, then `git diff --exit-code -- package.lock` and `make extended`.
 
 On macOS, if the linker reports an unknown architecture in `libSystem.B.tbd`, check whether Clang and the SDK come from different installations. With full Xcode selected, try its bundled SDK for one run.
 
@@ -97,4 +97,4 @@ Run comparable builds on the same idle machine. Alternate baseline and candidate
 
 Profile allocations and retained memory before optimizing a hot path. Put stable allocation budgets on a small test wrapper. Avoid wall-clock assertions in unit tests. For end-to-end runs, count offered, accepted and actually received events separately. Report losses, duplicates, wrong recipients and generator lag before interpreting latency.
 
-See Blood's [testing guide](https://github.com/anomalyco/blood/blob/v0.0.19/docs/guide/testing.md) and [performance guide](https://github.com/anomalyco/blood/blob/v0.0.19/docs/guide/perf.md).
+See Blood's [testing guide](https://github.com/anomalyco/blood/blob/v0.0.23/docs/guide/testing.md) and [performance guide](https://github.com/anomalyco/blood/blob/v0.0.23/docs/guide/perf.md).
