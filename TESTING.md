@@ -9,6 +9,7 @@ Test what the subscriber can observe. Keep a test when it catches a plausible re
 | Focus one file | `.tools/blood test src/recovery_tests.blood` |
 | Check the public examples | `.tools/blood test examples/reconnect/` |
 | Exercise the HTTP consumer | `.tools/blood test examples/events/` |
+| Restore a saved log and reconnect at an old generation | `.tools/blood test -k 'restored log'` |
 | Build the loopback HTTP server | `make example` |
 | Mix ordered edits with pointer positions | `.tools/blood test examples/events/presence_tests.blood` |
 | Close one tab and expire the last tab on a test clock | `.tools/blood test -k 'client heartbeat'` |

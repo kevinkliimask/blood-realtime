@@ -139,6 +139,12 @@ The hub stores pending work as positions in shared history. It preserves other f
 
 `close` removes one subscription and is safe to repeat. The last close releases all reader state. History expires by age and count. Call `retire` to drop the entire generation and free its topic slot.
 
+### Recover after a server restart
+
+The hub lives in memory. An application that needs restart recovery must save its own state before confirming a command or sending the corresponding update. Give records and links stable application IDs independent of stream IDs.
+
+On startup, reserve fresh stream IDs before accepting readers. The [restored log example](examples/events/events_tests.blood) rebuilds a small log by publishing its saved lines in order into a new hub. Reauthorize returning readers and pass their previous IDs to `connect`. Even if the revision number matches, an ID from the old generation gets a replacement snapshot. Send that snapshot before later updates. Subscriptions, pending writes and presence start empty.
+
 ### Access and limits
 
 Supply a `realtime.Access` layer and `std.sys.Clock` to the hub operations. Pass the authenticated principal from your application. Keep hub management operations such as opening feeds and revoking access on the server. The [example policy](examples/reconnect/delivery_tests.blood) separates a publish-only worker from viewers of two channels.

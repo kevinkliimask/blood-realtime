@@ -33,6 +33,35 @@ test "HTTP resumes after the browser event id and hands off to live updates" {
     }
 }
 
+test "a restored log replaces an old SSE cursor before the next live line" {
+    provide { Readers, std.sys.Clock.Fixed } {
+        let log = new_log(7)?
+        assert append_line(mut log, "A") == 204
+        assert append_line(mut log, "B") == 204
+        let last = log.hub.snapshot_cursor(1, log.feed)?.id()
+        let saved = std.json.encode(log.lines)
+
+        // The application owns the journal and reserves a fresh generation.
+        let restored = new_log(8)?
+        for line in std.json.decode<Vec<str>>(saved)? {
+            assert append_line(mut restored, line) == 204
+        }
+        let conn = http.ConnId { slot: 1, gen: 1 }
+        let (stream, first) = realtime.sse.connect(mut restored.hub, restored.feed, 1, conn, last, restored.lines)?
+        restored.viewers.push(Viewer { stream, first })
+        assert append_line(mut restored, "C") == 204
+        let batch = drain(mut restored)
+        assert batch.frames.len() == 2 && batch.closed.is_empty()
+        let snapshot = batch.frames[0].frame
+        assert snapshot.event == "snapshot" && snapshot.id == "8:2"
+        assert std.json.decode<Vec<str>>(snapshot.data)? == ["A", "B"]
+        let live = batch.frames[1].frame
+        assert live.event == "update" && live.id == "8:3" && std.json.decode<str>(live.data)? == "C"
+        assert drain(mut restored).frames.is_empty()
+        stream.close(mut restored.hub)
+    }
+}
+
 test "a blocked HTTP viewer keeps its snapshot until writable or evicted" {
     provide { Readers, std.sys.Clock.Fixed } {
         let log = new_log(7)?
