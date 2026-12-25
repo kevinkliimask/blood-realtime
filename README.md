@@ -24,7 +24,7 @@ Already using Blood 0.0.23? Add the dependency-free [core](src/package.blood) in
 blood pkg add github:kevinkliimask/blood-realtime@v0.2.0 --path src --name realtime
 ```
 
-For a browser app, install the [TypeScript and JavaScript SDK](client/) with `npm install blood-realtime@0.2.0`.
+For browser apps, see the [TypeScript and JavaScript SDK installation instructions](client/).
 
 [Server integration](GUIDE.md) · [Examples](examples/)
 

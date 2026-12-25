@@ -1,9 +1,9 @@
 # Blood Realtime browser SDK
 
-Install the [browser SDK](https://www.npmjs.com/package/blood-realtime) from npm.
+Install the browser SDK from the [v0.2.0 release](https://github.com/kevinkliimask/blood-realtime/releases/tag/v0.2.0) with npm.
 
 ```sh
-npm install blood-realtime@0.2.0
+npm install https://github.com/kevinkliimask/blood-realtime/releases/download/v0.2.0/blood-realtime-0.2.0.tgz
 ```
 
 For a plain browser module, serve [realtime.mjs](https://github.com/kevinkliimask/blood-realtime/releases/download/v0.2.0/realtime.mjs) beside your app and import from `'./realtime.mjs'`. The package includes TypeScript declarations and has no runtime dependencies.
