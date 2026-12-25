@@ -24,7 +24,9 @@ Already using Blood 0.0.23? Add the dependency-free [core](src/package.blood) in
 blood pkg add github:kevinkliimask/blood-realtime@v0.1.0 --path src --name realtime
 ```
 
-[Server integration](GUIDE.md) · [TypeScript and JavaScript SDK](client/) · [Examples](examples/)
+For a browser app, install the [TypeScript and JavaScript SDK](client/) with `npm install blood-realtime@0.1.0`.
+
+[Server integration](GUIDE.md) · [Examples](examples/)
 
 ## How recovery works
 
