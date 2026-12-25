@@ -1,44 +1,46 @@
 #!/bin/sh
-# Exercise Git dependency resolution outside this workspace.
+# Install the committed packages in two projects outside the workspace.
 set -eu
 repo=$(git rev-parse --show-toplevel)
-rev=$(git rev-parse HEAD)
 blood="$repo/.tools/blood"
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
-# The adapters pull their sibling package from this same local Git repository.
 export BLOOD_PKG_ALLOW_LOCAL=1
+source="url: \"file://$repo\", rev: \"$(git rev-parse HEAD)\""
+core="Dep { name: \"realtime\", source: .Git { $source, path: \"src\" }, caps: [] }"
+http_caps='[.Clock, .Fs, .Net, .Process, .Random, .Scheduler]'
+
 for app in reconnect events; do
     mkdir "$dir/$app"
     cp "$repo/examples/$app/"*.blood "$dir/$app/"
-    (
-        cd "$dir/$app"
-        awk -v url="file://$repo" -v rev="$rev" -v app="$app" '
-            BEGIN {
-                path["realtime"] = "src"
-                path["realtime.sse"] = "sse"
-                path["realtime.ws"] = "ws"
-            }
-            /Dep \{ name: "realtime/ {
-                split($0, part, "\"")
-                name = part[2]
-                source = ", source: .Git { url: \"" url "\", rev: \"" rev "\", path: \"" path[name] "\" }"
-                if (name == "realtime") source = source ", caps: []"
-                sub(/Dep \{ name: "[^"]+"/, "&" source)
-            }
-            /^}/ && app == "events" { next }
-            { print }
-        ' package.blood > standalone
-        if [ "$app" = events ]; then
-            sed -n '/^    grants:/,$p' "$repo/workspace.blood" >> standalone
-        fi
-        mv standalone package.blood
-        "$blood" pkg lock
-        "$blood" pkg fetch --frozen
-        "$blood" check
-        "$blood" test
-        if [ "$app" = events ]; then
-            "$blood" build --release events.main -o events
-        fi
-    )
 done
+cat > "$dir/reconnect/package.blood" <<EOF
+Package { name: "reconnect", deps: [$core], caps: [], test_caps: [.Clock] }
+EOF
+cat > "$dir/events/package.blood" <<EOF
+Package {
+    name: "events"
+    entry: "events.main"
+    deps: [
+        $core
+        Dep { name: "realtime.sse", source: .Git { $source, path: "sse" }, caps: $http_caps }
+        Dep { name: "realtime.ws", source: .Git { $source, path: "ws" }, caps: $http_caps }
+        Dep { name: "http", source: .Blood, caps: $http_caps }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}
+EOF
+
+for app in reconnect events; do
+    cd "$dir/$app"
+    "$blood" pkg lock
+    "$blood" pkg fetch --frozen
+    "$blood" check
+    "$blood" test
+done
+cd "$dir/events"
+"$blood" build --release events.main -o "$dir/events-server"

@@ -147,17 +147,21 @@ test "membership drops a lagging tab on eviction and the last on expiry" {
 }
 
 test "topic and subscription limits release on close and retirement" {
-    let hub = Hub.new(Limits {
+    let limits = Limits {
         capacity: 2, max_payload_bytes: 32, max_topics: 1, max_subscriptions: 2, max_per_viewer: 1,
-    })?
+    }
+    assert (try Hub.new(Limits { max_age_ns: 0, ..limits })) is .Err(.InvalidLimits)
+    assert (try Hub.new(Limits { max_viewer_bytes: 0, ..limits })) is .Err(.InvalidLimits)
+    let hub = Hub.new(limits)?
     let log = hub.open<str>(10, 7, .Ordered)?
     assert (try hub.open<str>(20, 8, .Ordered)) is .Err(.TopicLimit)
-    provide { Access.Team, std.sys.Clock.Fixed, Monotonic } {
+    provide { LogReaders, std.sys.Clock.Fixed, Monotonic } {
         let first = hub.join(1, log)?
         assert (try hub.join(1, log)) is .Err(.SubscriptionLimit)
         let _ = hub.join(2, log)?
+        assert (try hub.join(3, log)) is .Err(.SubscriptionLimit)
         hub.close(first)
-        let _ = hub.join(1, log)?
+        let _ = hub.join(3, log)?
         assert hub.subscriptions() == 2
         hub.retire(log)
         let _ = hub.open<str>(20, 8, .Ordered)?
@@ -216,21 +220,6 @@ test "history expires at the age limit without resetting revisions" {
         assert hub.publish(9, log, "C")?.revision == 3
         let .Some(next) = hub.poll(1, at_floor)? else { fail NotFound {} }
         assert next.value == "C"
-    }
-}
-
-test "the hub subscription cap applies even to a new principal" {
-    let limits = Limits { capacity: 3, max_payload_bytes: 8, max_subscriptions: 1 }
-    assert (try Hub.new(Limits { max_age_ns: 0, ..limits })) is .Err(.InvalidLimits)
-    assert (try Hub.new(Limits { max_viewer_bytes: 0, ..limits })) is .Err(.InvalidLimits)
-    let hub = Hub.new(limits)?
-    let log = hub.open<str>(10, 7, .Ordered)?
-    provide { Access.Team, std.sys.Clock.Fixed, Monotonic } {
-        let tab = hub.join(1, log)?
-        assert (try hub.join(2, log)) is .Err(.SubscriptionLimit)
-        hub.close(tab)
-        let _ = hub.join(2, log)?
-        assert hub.subscriptions() == 1
     }
 }
 

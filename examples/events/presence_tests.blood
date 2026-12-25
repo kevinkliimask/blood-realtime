@@ -14,27 +14,6 @@ priv layer Participants: realtime.Access {
     }
 }
 
-test "one person stays online until their last tab leaves" {
-    provide { Participants, std.sys.Clock.Fixed, Monotonic } {
-        let hub = realtime.Hub.new(realtime.Limits { capacity: 4, max_payload_bytes: 64 })?
-        let edits = hub.open<str>(1, 7, .Ordered)?
-        let signals = hub.open<Position>(2, 8, .Latest)?
-        let first = hub.join(1, edits)?
-        let (second, _) = hub.follow(1, edits, "7:0")?
-        let pointer = hub.join(1, signals)?
-        assert hub.members(9, edits)? == [realtime.Member { principal: 1, subscriptions: 2 }]
-        assert (try hub.members(1, edits)) is .Err(.Denied)
-        hub.close(first)
-        hub.close(first)
-        assert hub.members(9, edits)? == [realtime.Member { principal: 1, subscriptions: 1 }]
-        hub.close(second)
-        assert hub.members(9, edits)?.is_empty()
-        assert hub.members(9, signals)? == [realtime.Member { principal: 1, subscriptions: 1 }]
-        hub.close(pointer)
-        assert hub.subscriptions() == 0
-    }
-}
-
 test "a client heartbeat keeps only its own SSE tab present until the deadline" {
     provide { Participants, std.sys.Clock.Test, Monotonic } {
         let hub = realtime.Hub.new(realtime.Limits { capacity: 4, max_payload_bytes: 64 })?
@@ -67,6 +46,8 @@ test "a quiet tab drops out of the pointer roster without losing ordered edits" 
         let left = hub.join(1, edits)?
         let right = hub.join(1, edits)?
         let pointers = hub.join(1, roster)?
+        assert (try hub.members(1, edits)) is .Err(.Denied)
+        assert hub.members(9, edits)? == [realtime.Member { principal: 1, subscriptions: 2 }]
         let first = realtime.Signal.new<Position>(5_000)?
         let second = realtime.Signal.new<Position>(5_000)?
         let a = Position { x: 5, y: 1 }
@@ -99,6 +80,8 @@ test "a quiet tab drops out of the pointer roster without losing ordered edits" 
             assert next.cursor.id() == "7:2" && next.value == "Move the note"
             hub.close(tab)
         }
+        assert hub.members(9, edits)?.is_empty()
+        assert hub.members(9, roster)? == [realtime.Member { principal: 1, subscriptions: 1 }]
         hub.close(pointers)
         assert hub.pending_bytes() == 0 && hub.subscriptions() == 0
     }

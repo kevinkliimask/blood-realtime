@@ -29,13 +29,8 @@ pub fn connect<T: std.Json, S: std.Json>(mut hub: realtime.Hub, feed: realtime.F
     let (sub, initial) = hub.follow(principal, feed, last)?
     let stream = Stream<T> { conn, principal, sub }
     let .Some(cursor) = initial else { return (stream, .None) }
-    let data = std.json.encode(snapshot)
-    if data.len() > MAX_DATA_BYTES {
-        hub.close(sub)
-        fail .PayloadTooLarge
-    }
-    let frame = http.SseFrame { event: "snapshot", id: cursor.id(), data }
-    (stream, .Some(http.SseDelivery { conn, frame }))
+    errdefer hub.close(sub)
+    (stream, .Some(delivery(conn, "snapshot", cursor.id(), snapshot)?))
 }
 
 /// Check a blocked reader without consuming an event. Call hub.expire() on idle
@@ -48,13 +43,8 @@ pub fn Stream.registered<T>(s: Stream<T>, hub: realtime.Hub) -> bool {
 pub fn Stream.next<T: std.Json>(s: Stream<T>, mut hub: realtime.Hub) -> Option<http.SseDelivery>
     needs { realtime.Access, realtime.Time } fails { realtime.Error } {
     let .Some(event) = hub.poll(s.principal, s.sub)? else { return .None }
-    let data = std.json.encode(event.value)
-    if data.len() > MAX_DATA_BYTES {
-        s.close(mut hub)
-        fail .PayloadTooLarge
-    }
-    let frame = http.SseFrame { event: "update", id: event.cursor.id(), data }
-    .Some(http.SseDelivery { conn: s.conn, frame })
+    errdefer s.close(mut hub)
+    .Some(delivery(s.conn, "update", event.cursor.id(), event.value)?)
 }
 
 /// Release the reader. A repeated close is harmless even after slot reuse.
@@ -75,9 +65,14 @@ pub fn signal<T: std.Json>(conn: http.ConnId, name: str, value: T)
         let b = name.byte(i)
         if !std.text.is_ascii_alnum(b) && b != '-' && b != '_' { fail .InvalidPayload }
     }
+    delivery(conn, name, "", value)?
+}
+
+priv fn delivery<T: std.Json>(conn: http.ConnId, name: str, id: str, value: T)
+    -> http.SseDelivery fails { realtime.Error } {
     let data = std.json.encode(value)
     if data.len() > MAX_DATA_BYTES { fail .PayloadTooLarge }
-    let frame = http.SseFrame { event: name.clone(), id: "", data }
+    let frame = http.SseFrame { event: name.clone(), id: id.clone(), data }
     http.SseDelivery { conn, frame }
 }
 

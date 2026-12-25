@@ -178,12 +178,10 @@ pub fn Hub.revoke<T>(mut h: Hub, principal: u64, feed: Feed<T>) {
 
 /// Drop one tab and its pending work. Repeated closes have no effect.
 pub fn Hub.close<T>(mut h: Hub, sub: Subscription<T>) {
-    for v in mut h.viewers {
-        if v.principal == sub.principal {
-            v.tabs.retain { r => r.id != sub.id || r.seen.stream != sub.feed.stream }
-        }
-    }
-    remove_empty(mut h)
+    let .Some(at) = reader_index(h, sub) else { return }
+    let (v, tab) = at
+    let _ = h.viewers[v].tabs.try_remove(tab)
+    if h.viewers[v].tabs.is_empty() { let _ = h.viewers.try_remove(v) }
 }
 
 priv fn detach_behind(mut h: Hub, window: Window) {
@@ -250,13 +248,14 @@ priv fn register<T>(mut h: Hub, principal: u64, feed: Feed<T>, seen: Cursor, pen
     if h.last_id == std.u64.MAX { fail .Exhausted }
     if h.subscriptions() >= h.limits.max_subscriptions { fail .SubscriptionLimit }
     let index = h.viewers.find_index { v => v.principal == principal }
-    let used = 0u64
     if index is .Some(i) {
         if h.viewers[i].tabs.len() >= h.limits.max_per_viewer { fail .SubscriptionLimit }
-        used = viewer_bytes(h.viewers[i])
     }
-    if pending > h.limits.max_pending_bytes - h.pending_bytes()
-        || pending > h.limits.max_viewer_bytes - used { fail .PendingLimit }
+    if pending > 0 {
+        let used = if index is .Some(i) { viewer_bytes(h.viewers[i]) } else { 0u64 }
+        if pending > h.limits.max_viewer_bytes - used
+            || pending > h.limits.max_pending_bytes - h.pending_bytes() { fail .PendingLimit }
+    }
     h.last_id += 1
     let tab = Reader { id: h.last_id, seen, pending, replay_through }
     if index is .Some(i) {

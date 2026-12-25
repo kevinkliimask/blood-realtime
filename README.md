@@ -192,28 +192,16 @@ Budget retained payloads separately from client output. An ordered feed holds at
 
 ## Stream updates over HTTP
 
-The [HTTP consumer](examples/events/events_tests.blood) receives `Last-Event-ID: 7:1` through a Blood `http.Exchange` route. The viewer gets revision 2 before the new revision 3. Run it with `.tools/blood test examples/events/`.
+See the [server](examples/events/main.blood), [HTTP dependencies](examples/events/package.blood) and [grants](workspace.blood). The core requires no HTTP capabilities.
 
-The optional `realtime.sse` package depends on Blood's `http` package. See the [consumer manifest](examples/events/package.blood) and [workspace grants](workspace.blood) for the required Clock, Fs, Net, Process, Random and Scheduler permissions. Applications using only `realtime` can omit the adapter and those grants.
+1. Authenticate a streaming GET and check its origin. Keep credentials in a same-origin session cookie. Pass the full `http.ConnId`, principal, feed, `Last-Event-ID` (default `""`) and a snapshot of the same head to `realtime.sse.connect` under one owner. Map failures to HTTP errors before returning `realtime.sse.outcome()`.
+2. Send the optional snapshot first. Poll `stream.next(mut hub)` in bounded batches. Write outside the lock with `realtime.sse.send`. Pause that reader while `reactor.stream_queued(stream.conn)` is nonzero. A queued frame can still be lost.
+3. Call `hub.expire()` on idle ticks. Check `stream.registered(hub)` after expiry and publication, even for blocked readers. On eviction, error or a false send result, discard pending frames and call `reactor.close_stream_sockets`. In `Exchange.on_close`, remove that exact connection generation and call `stream.close(mut hub)`.
+4. To revoke access, deny the principal and call `hub.revoke(principal, feed)` under the same owner. Drop outstanding frames and close all affected connections before the next write. Bytes already handed to the network may still arrive.
 
-1. Register a streaming GET route. Authenticate the request and verify its origin before reading application state. Use a same-origin session cookie and keep credentials out of stream URLs.
-2. Under one owner per reactor, call `realtime.sse.connect` with the hub, feed, authenticated principal, full `http.ConnId`, last event ID (or `""`) and a snapshot matching the current head. Map access failures to an HTTP error before starting the stream. Store the returned stream and optional first frame, then return `realtime.sse.outcome()`.
-3. Send any initial `snapshot` first. Poll `stream.next(mut hub)` for `update` frames in bounded batches. Release the owner before writing each batch with `realtime.sse.send`. Stop on an error or a false return and close the connection with `reactor.close_stream_sockets`. Successful writes include queued frames and do not confirm receipt.
-4. In `Exchange.on_close`, remove the entry for that exact connection generation and call `stream.close(mut hub)`. Discard pending frames when access is revoked or a subscription closes.
+Both transports use [hub.follow](src/follow.blood). A missing or malformed ID requires `Join` and `Snapshot`. A valid ID requires `Join` and `Replay`. Expired, foreign or future positions also require `Snapshot`. Authorization and budget errors end the attempt.
 
-While `reactor.stream_queued(stream.conn)` reports unsent bytes, pause polling that reader and continue serving the others. Call `hub.expire()` on idle ticks. After expiry or a publish, check `stream.registered(hub)` even for blocked readers. If it returns false, discard any unsent snapshot and close that connection immediately. This lets a reader recover even when the final event pushed it past the retention limit. Resume with the last ID the client actually received.
-
-Event data is JSON. IDs contain two unsigned decimal integers, `stream:revision`. Preserve the ID as text in the browser so large values stay exact. [EventSource](https://html.spec.whatwg.org/multipage/server-sent-events.html#the-last-event-id-header) sends its last ID on automatic retry. Reloading creates a new EventSource with no such position. If the application cannot apply an ordered event, reconnect with a fresh EventSource to request a snapshot.
-
-The SSE adapter and the WebSocket example use [`hub.follow`](src/follow.blood) for ordered recovery. Missing or malformed IDs request a snapshot with `Snapshot` and `Join` permission. A well-formed ID requires `Join` and `Replay` first. A current ID waits for live data. An expired, foreign or future position also requires `Snapshot` to replace the state. A denial or a pending-byte limit ends the attempt without a snapshot.
-
-The adapter caps each encoded JSON value at 65,456 bytes, leaving space for framing in the 65,536-byte socket queue. Bound application inputs before encoding. A stalled write times out after 10 seconds. An idle stream receives a comment heartbeat every 5 seconds. A full socket queue disconnects that viewer. Size the hub's payload limit and the application's snapshot to fit, and bound any batches the application holds outside the hub.
-
-### Revoke access during replay
-
-Under the same owner that handles joins, deny the principal in the access policy and call `hub.revoke(principal, feed)` for each affected feed. The policy blocks reconnects even with a valid ID. Revocation removes every matching subscription and its unread work. Other readers keep their positions.
-
-The application still owns any initial snapshot or frame it has already taken from the hub. Drop those frames, remove the affected streams from the delivery loop and keep their full `http.ConnId` values. Close them with `reactor.close_stream_sockets` before the next write. A slot number alone can refer to a new connection. Bytes already handed to the network may still arrive. Restoring access allows a fresh subscription without reviving an old one.
+Allow up to 65,456 bytes per JSON value in the 65,536-byte socket queue. Bound snapshots and inputs before encoding. Idle streams send a comment every five seconds. A full queue or a ten-second write stall disconnects that viewer.
 
 ### Apply ordered events in a browser
 
@@ -252,23 +240,12 @@ follow()
 
 ### Show live pointers alongside ordered edits
 
-The [shared canvas example](examples/events/presence_tests.blood) uses one HTTP connection for two different kinds of data. Edits use an ordered feed. Pointer positions use a separate `.Latest` feed, so a newer position replaces an unread one. Publish a complete roster when several people share a single latest-value feed.
+The [shared canvas](examples/events/presence_tests.blood) gives each tab an ordered edit subscription and a `.Latest` roster subscription. Group tabs by authenticated principal with `hub.members`. Check `hub.registered` after publication and expiry to remove evicted tabs promptly.
 
-Give all tabs in the same authenticated session the same principal. With one edit subscription per tab, `hub.members(server, edits)?` returns one row per person and a tab count. Closing one of two tabs leaves that person online. Keep display names and pointers in the application and share only the fields other viewers may see.
-
-An SSE heartbeat travels from server to browser. To detect a silent browser, ask the client to renew a per-connection lease with an authenticated HTTP request. Match the principal, feed and full connection generation before renewing. Use a separate `Signal` for the lease. When it expires, explicitly close that subscription and its socket before recomputing membership. A reconnect gets a fresh lease. Allow for browsers slowing down timers in background tabs.
-
-An overloaded tab can lose its reader while its socket is still open. After publishing or expiring history, use `hub.registered(subscription)` on a server-owned handle to remove that tab's pointer without consuming an edit. Registration alone says nothing about client receipt. Continue to authorize reads through `poll`.
-
-Keep a [`realtime.Signal<T>`](src/signal.blood) per authenticated tab for short-lived state such as a pointer or typing indicator. `Signal.new<Position>(5_000)?` starts empty with a five-second lifetime. Use monotonic milliseconds from the server throughout. A zero lifetime fails with `InvalidLimits`. Each signal owns at most one value. Limit the number of tabs and validate each input before storing it.
-
-- Call `update(.Some(position), now_ms)` on activity or `update(.None, now_ms)` to clear it. An identical update renews an active value and returns `false`, avoiding a redundant broadcast.
-- Call `expire(now_ms)` on idle ticks. At the deadline it drops the value and returns `true` once. The tab stays connected and keeps its ordered subscription.
-- When `update` or `expire` returns `true`, rebuild the roster from each tab's `current(now_ms)` and publish it, even when it becomes empty. The result is a borrowed value or `None`. A read hides expired data even before the next tick.
-
-After an authorized poll, pass the replaceable value to `realtime.sse.signal(conn, "pointer", value)` and send the returned delivery on that connection. A signal omits the SSE `id` field. A disconnect immediately after a pointer update still resumes from the last ordered edit. Rebuild presence on each join and discard the tab's signal and both subscriptions on disconnect.
-
-Signal names accept 1–48 ASCII letters, digits, hyphens or underscores. The adapter reserves `snapshot`, `update`, `open` and `error`. Invalid names fail with `InvalidPayload`. Signals follow the same JSON size limit as ordered events.
+- Keep one [Signal](src/signal.blood) per tab. `Signal.new<Position>(5_000)?` gives a pointer a five-second lifetime. Use monotonic server milliseconds and bound the tab count.
+- Call `update(.Some(position), now_ms)` to renew, `update(.None, now_ms)` to clear and `expire(now_ms)` on idle ticks. When any returns true, publish the complete roster from `current(now_ms)`, even when empty. Pointer expiry leaves edits connected.
+- After an authorized poll, send `realtime.sse.signal(conn, "pointer", value)`. Signals omit the ID to preserve ordered recovery. Names accept 1–48 ASCII letters, digits, hyphens or underscores except `snapshot`, `update`, `open` and `error`.
+- To detect a silent browser, renew a separate lease by authenticated request. Check the principal, feed and connection generation. On expiry or disconnect, close both subscriptions and the socket, discard the pointer and rebuild membership.
 
 ## Serve WebSocket clients
 
