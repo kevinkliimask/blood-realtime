@@ -1,5 +1,5 @@
 // Compile against the published .d.mts, independent of the implementation.
-import { eventStream, socketStream, type Cursor } from './realtime.mjs'
+import { eventStream, socketStream, type Cursor } from 'blood-realtime'
 
 type Point = { x: number, y: number }
 type Signals = { pointer: Point }

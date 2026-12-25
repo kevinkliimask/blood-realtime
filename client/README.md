@@ -1,13 +1,19 @@
 # Blood Realtime browser SDK
 
-Serve [realtime.mjs](realtime.mjs) beside your app. Keep [realtime.d.mts](realtime.d.mts) alongside it for TypeScript. Both come from [one TypeScript source](src/realtime.mts). Consumers need no build step or runtime dependencies.
+Install the SDK from the [GitHub release](https://github.com/kevinkliimask/blood-realtime/releases/tag/v0.1.0).
+
+```sh
+npm install https://github.com/kevinkliimask/blood-realtime/releases/download/v0.1.0/blood-realtime-0.1.0.tgz
+```
+
+For a plain browser module, serve [realtime.mjs](https://github.com/kevinkliimask/blood-realtime/blob/v0.1.0/client/realtime.mjs) beside your app and import from `'./realtime.mjs'`. The package includes TypeScript declarations and has no runtime dependencies.
 
 ## Subscribe with EventSource
 
-The [log server](../GUIDE.md#run-the-server) serves data. This example assumes the app serves `/events` on the same origin.
+The [log server](https://github.com/kevinkliimask/blood-realtime/blob/v0.1.0/GUIDE.md#run-the-server) serves data. This example assumes the app serves `/events` on the same origin.
 
 ```js
-import { eventStream } from './realtime.mjs'
+import { eventStream } from 'blood-realtime'
 
 let lines = []
 const log = eventStream('/events', {
@@ -29,7 +35,7 @@ const log = eventStream('/events', {
 Type parameters describe the snapshot, update, named signals and outbound command. These types do not validate incoming JSON. Validate untrusted data before changing application state.
 
 ```ts
-import { socketStream } from './realtime.mjs'
+import { socketStream } from 'blood-realtime'
 
 type Point = { x: number, y: number }
 let notes: string[] = []
@@ -45,7 +51,7 @@ function pointAt(x: number, y: number) {
 }
 ```
 
-The server sends JSON `{event, id, data}` frames. On each open the SDK adds `last` to the synchronous fields from `hello()`. `send` returns false when disconnected or a write is buffered. The caller decides when to retry or coalesce. A successful send confirms local acceptance only. [Runnable log example](../GUIDE.md#try-a-websocket)
+The server sends JSON `{event, id, data}` frames. On each open the SDK adds `last` to the synchronous fields from `hello()`. `send` returns false when disconnected or a write is buffered. The caller decides when to retry or coalesce. A successful send confirms local acceptance only. [Runnable log example](https://github.com/kevinkliimask/blood-realtime/blob/v0.1.0/GUIDE.md#try-a-websocket)
 
 ## Recovery
 

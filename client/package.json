@@ -1,12 +1,23 @@
 {
   "name": "blood-realtime",
-  "private": true,
+  "version": "0.1.0",
+  "description": "Resume ordered Blood event streams over native EventSource and WebSocket",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kevinkliimask/blood-realtime.git",
+    "directory": "client"
+  },
+  "keywords": ["blood", "realtime", "sse", "websocket", "typescript"],
   "type": "module",
   "exports": "./realtime.mjs",
+  "types": "./realtime.d.mts",
+  "files": ["realtime.mjs", "realtime.d.mts"],
   "scripts": {
     "build": "tsc -p tsconfig.json"
   },
   "devDependencies": {
+    "playwright-core": "1.66.1",
     "typescript": "7.1.2"
   }
 }

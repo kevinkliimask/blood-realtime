@@ -9,5 +9,13 @@ tsc=node_modules/.bin/tsc
 for file in realtime.mjs realtime.d.mts; do
     cmp "$tmp/$file" "$file" || { echo "Run make client-build to update client/$file" >&2; exit 1; }
 done
-"$tsc" --ignoreConfig --strict --noEmit --target es2022 --module nodenext types.test.mts
+
+# Check the actual release tarball, including its exports and declarations.
+package=$(npm pack --silent --ignore-scripts --pack-destination "$tmp")
+dest="$tmp/node_modules/blood-realtime"
+mkdir -p "$dest"
+tar -xzf "$tmp/$package" --strip-components=1 -C "$dest"
+cmp ../LICENSE "$dest/LICENSE"
+cp types.test.mts "$tmp/"
+"$tsc" --ignoreConfig --strict --noEmit --target es2022 --module nodenext "$tmp/types.test.mts"
 node --test ./*.test.mjs
