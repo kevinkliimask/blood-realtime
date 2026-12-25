@@ -11,6 +11,7 @@ priv fn parse_id(last: str) -> Option<Cursor> {
     let parts = last.split(":")
     if parts.len() != 2 { return .None }
     let stream = std.num.parse_u64(parts[0]) ?? return .None
+    if stream == 0 { return .None }
     let revision = std.num.parse_u64(parts[1]) ?? return .None
     let cursor = Cursor { stream, revision }
     if cursor.id() != last { return .None }

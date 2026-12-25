@@ -22,6 +22,10 @@ test "follow never turns a replay denial or a pending limit into a snapshot" {
         let feed = hub.open<str>(1, 7, .Ordered)?
         let _ = hub.publish(1, feed, "A")?
         let _ = hub.publish(1, feed, "B")?
+        // Stream zero cannot be issued. It asks for a snapshot, never replay.
+        let (fresh, snapshot) = hub.follow(2, feed, "0:1")?
+        assert snapshot == .Some(Cursor { stream: 7, revision: 2 })
+        hub.close(fresh)
         assert (try hub.follow(2, feed, "7:1")) is .Err(.Denied)
         assert (try hub.follow(3, feed, "8:1")) is .Err(.Denied)
         assert (try hub.follow(1, feed, "7:0")) is .Err(.PendingLimit)
