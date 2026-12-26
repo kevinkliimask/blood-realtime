@@ -5,14 +5,14 @@
 From a Blood 0.0.23 package, add the core with its declared package name.
 
 ```sh
-blood pkg add github:kevinkliimask/blood-realtime@v0.2.0 --path src --name realtime
+blood pkg add github:kevinkliimask/blood-realtime@v0.2.1 --path src --name realtime
 ```
 
 For HTTP, add the adapter you use and the `http` dependency to `deps`. These declarations show both transports.
 
 ```blood
-Dep { name: "realtime.sse", source: .Git { url: "https://github.com/kevinkliimask/blood-realtime.git", tag: "v0.2.0", path: "sse" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-Dep { name: "realtime.ws", source: .Git { url: "https://github.com/kevinkliimask/blood-realtime.git", tag: "v0.2.0", path: "ws" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+Dep { name: "realtime.sse", source: .Git { url: "https://github.com/kevinkliimask/blood-realtime.git", tag: "v0.2.1", path: "sse" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+Dep { name: "realtime.ws", source: .Git { url: "https://github.com/kevinkliimask/blood-realtime.git", tag: "v0.2.1", path: "ws" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
 Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
 ```
 

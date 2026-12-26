@@ -1,6 +1,6 @@
 {
   "name": "blood-realtime",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Resume ordered Blood event streams over native EventSource and WebSocket",
   "license": "MIT",
   "repository": {

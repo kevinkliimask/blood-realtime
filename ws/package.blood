@@ -1,6 +1,6 @@
 Package {
     name: "realtime.ws"
-    version: "0.2.0"
+    version: "0.2.1"
     deps: [
         Dep { name: "realtime" }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }

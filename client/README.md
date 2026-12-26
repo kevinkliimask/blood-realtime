@@ -1,16 +1,16 @@
 # Blood Realtime browser SDK
 
-Install the browser SDK from the [v0.2.0 release](https://github.com/kevinkliimask/blood-realtime/releases/tag/v0.2.0) with npm.
+Install the [browser SDK](https://www.npmjs.com/package/blood-realtime) from npm.
 
 ```sh
-npm install https://github.com/kevinkliimask/blood-realtime/releases/download/v0.2.0/blood-realtime-0.2.0.tgz
+npm install blood-realtime
 ```
 
-For a plain browser module, serve [realtime.mjs](https://github.com/kevinkliimask/blood-realtime/releases/download/v0.2.0/realtime.mjs) beside your app and import from `'./realtime.mjs'`. The package includes TypeScript declarations and has no runtime dependencies.
+For a plain browser module, serve [realtime.mjs](https://github.com/kevinkliimask/blood-realtime/releases/download/v0.2.1/realtime.mjs) beside your app and import from `'./realtime.mjs'`. The package includes TypeScript declarations and has no runtime dependencies.
 
 ## Subscribe with EventSource
 
-The [log server](https://github.com/kevinkliimask/blood-realtime/blob/v0.2.0/GUIDE.md#run-the-server) serves data. This example assumes the app serves `/events` on the same origin.
+The [log server](https://github.com/kevinkliimask/blood-realtime/blob/v0.2.1/GUIDE.md#run-the-server) serves data. This example assumes the app serves `/events` on the same origin.
 
 ```js
 import { eventStream } from 'blood-realtime'
@@ -51,7 +51,7 @@ function pointAt(x: number, y: number) {
 }
 ```
 
-The server sends JSON `{event, id, data}` frames. On each open the SDK adds `last` to the synchronous fields from `hello()`. `send` returns false when disconnected or a write is buffered. The caller decides when to retry or coalesce. A successful send confirms local acceptance only. [Runnable log example](https://github.com/kevinkliimask/blood-realtime/blob/v0.2.0/GUIDE.md#try-a-websocket)
+The server sends JSON `{event, id, data}` frames. On each open the SDK adds `last` to the synchronous fields from `hello()`. `send` returns false when disconnected or a write is buffered. The caller decides when to retry or coalesce. A successful send confirms local acceptance only. [Runnable log example](https://github.com/kevinkliimask/blood-realtime/blob/v0.2.1/GUIDE.md#try-a-websocket)
 
 ## Recovery
 
@@ -67,7 +67,7 @@ The server sends JSON `{event, id, data}` frames. On each open the SDK adds `las
 
 WebSocket reconnects and EventSource recovery after an application error use exponential backoff with jitter. Each subscription starts with a one-second ceiling. Each retry waits randomly between half the ceiling and the ceiling, then doubles the ceiling up to 30 seconds. Applying a snapshot or update resets it. Opening the connection, duplicates and signals leave it unchanged. The browser controls ordinary EventSource network retries.
 
-In 0.2, `retryMs` sets the initial ceiling in milliseconds. Use an integer from 1 to 30000. Zero and other out-of-range values throw a `RangeError`.
+Since 0.2, `retryMs` sets the initial ceiling in milliseconds. Use an integer from 1 to 30000. Zero and other out-of-range values throw a `RangeError`.
 
 ## Development
 
