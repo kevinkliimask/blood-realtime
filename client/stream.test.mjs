@@ -235,3 +235,77 @@ test('invalid retry ceilings fail before connecting', () => {
     assert.throws(() => socketStream('/live', options), RangeError)
   }
 })
+
+test('EventSource lifecycle distinguishes a native retry, terminal failure and explicit reset', () => {
+  globalThis.EventSource = Events
+  const calls = []
+  const stream = eventStream('/events', {
+    onSnapshot() {}, onUpdate() {},
+    onOpen: () => calls.push('open'),
+    onRetry: () => calls.push('retry'),
+    onClose: () => calls.push('closed')
+  })
+  const first = Events.latest
+  first.onopen()
+  first.readyState = 0
+  first.onerror()
+  first.readyState = Events.CLOSED
+  first.onerror()
+  assert.deepEqual(calls, ['open', 'retry', 'closed'])
+  stream.reset()
+  assert.notEqual(Events.latest, first)
+  first.onerror()
+  assert.equal(calls.length, 3)
+  stream.close()
+})
+
+test('WebSocket resumes after renewal fails and requests fresh state on reset', async t => {
+  globalThis.WebSocket = Socket
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const errors = []
+  let attempts = 0
+  const stream = socketStream('/live', {
+    onSnapshot() {}, onUpdate() {},
+    onRetry(error) { if (error) errors.push(error.message) },
+    async beforeReconnect() {
+      if (++attempts === 1) throw new Error('Try again')
+    }
+  })
+  const first = Socket.latest
+  first.emit('snapshot', '2:5', [])
+  stream.reconnect()
+  t.mock.timers.tick(1000)
+  await Promise.resolve()
+  assert.deepEqual(errors, ['Try again'])
+  assert.equal(Socket.latest, first)
+  t.mock.timers.tick(2000)
+  await Promise.resolve()
+  const second = Socket.latest
+  assert.notEqual(second, first)
+  second.onopen()
+  assert.deepEqual(second.sent, [{last: '2:5'}])
+  stream.reset()
+  t.mock.timers.tick(4000)
+  await Promise.resolve()
+  assert.notEqual(Socket.latest, second)
+  Socket.latest.onopen()
+  assert.deepEqual(Socket.latest.sent, [{last: ''}])
+  stream.close()
+})
+
+test('signals see the immutable applied cursor and sends preserve the command', () => {
+  globalThis.WebSocket = Socket
+  const observed = []
+  const stream = socketStream('/live', {
+    onSnapshot() {}, onUpdate() {},
+    signals: { status: (_, cursor) => observed.push(cursor) }
+  })
+  Socket.latest.emit('status', undefined, 'waiting')
+  Socket.latest.emit('snapshot', '3:1', [])
+  Socket.latest.emit('status', undefined, 'ready')
+  assert.ok(Object.isFrozen(stream.cursor))
+  assert.deepEqual(observed, [null, stream.cursor])
+  assert.equal(stream.send({text: 'new'}), true)
+  assert.deepEqual(Socket.latest.sent, [{text: 'new'}])
+  stream.close()
+})
