@@ -84,6 +84,11 @@ pub fn Socket.open(move conn: http.DetachedConn, now_ms: u64) -> Socket {
     Socket { fd, state: frames(move rx, now_ms) }
 }
 
+/// Borrow for readiness polling. Remove the watch before closing the socket.
+pub fn Socket.borrow_fd(s: view Socket) -> std.os.BorrowedFd from { s } {
+    s.fd.borrow()
+}
+
 /// Queue one JSON text message without doing I/O. Bound input before encoding.
 pub fn Socket.queue<T: std.Json>(mut s: Socket, value: T) fails { realtime.Error } {
     enqueue(mut s.state, http.WS_OPCODE_TEXT, std.json.encode(value))?

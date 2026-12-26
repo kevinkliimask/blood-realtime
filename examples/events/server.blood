@@ -45,12 +45,14 @@ priv fn serve(state: std.sync.Mutex<Log>, incoming: std.sync.Channel<http.Detach
     defer reactor.release_pipe_lane()
     let dates = http.DateCache.new()
     let peers = Vec.new_linear<Peer>()
-    defer { for peer in move peers { close_peer(move peer, state) } }
+    defer { for peer in move peers { close_peer(move peer, state, mut reactor) } }
+    let immediate = false
     while !reactor.is_drained() {
-        reactor.wait_capped(std.sys.Clock.now() / 1_000_000, 50)?
+        let delay = if immediate { 0u64 } else { 50u64 }
+        reactor.wait_until(std.sys.Clock.now() / 1_000_000, .Some(delay))?
         let now = dates.now()
         reactor.dispatch_exchange_sockets(sockets, router, session, now)?
-        drive_peers(mut peers, incoming, state, now.ms)
+        immediate = drive_peers(mut peers, incoming, state, now.ms, mut reactor)
         let batch = std.sync.Mutex.with<Log, Batch>(state, |mut log: Log| -> Batch {
             for v in mut log.viewers {
                 v.blocked = reactor.stream_queued(v.stream.conn).unwrap_or(0) > 0

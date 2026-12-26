@@ -63,6 +63,26 @@ function sample(label) {
   return {threads, fds}
 }
 
+async function closeReaders(readers, expected) {
+  await Promise.all(readers.map(async ({socket, applied}, i) => {
+    assert.equal(applied, expected(i))
+    assert.equal(socket.readyState, WebSocket.OPEN)
+    const closed = once(socket, 'close')
+    socket.close(1000)
+    await closed
+  }))
+}
+
+async function burst() {
+  const readers = [reader(null), reader(null)]
+  await until(() => readers.every(r => r.revision === head), 'burst join')
+  const start = now()
+  for (let i = 0; i < 32; i++) readers[0].socket.send(JSON.stringify(line(++head)))
+  await until(() => readers.every(r => r.revision === head), 'burst delivery')
+  console.log({commands: 32, deliveries: 64, elapsedMs: now() - start})
+  await closeReaders(readers, () => 32)
+}
+
 async function cycle(count, warmup) {
   const last = head
   if (last) await publish()
@@ -80,13 +100,7 @@ async function cycle(count, warmup) {
     if ((i + 1) % 3000 === 0) sample('running')
   }
   await until(() => readers.every(r => r.revision === head), 'delivery')
-  await Promise.all(readers.map(async ({socket, applied}, i) => {
-    assert.equal(applied, count + warmup + Number(last > 0 && i < 4))
-    assert.equal(socket.readyState, WebSocket.OPEN)
-    const closed = once(socket, 'close')
-    socket.close(1000)
-    await closed
-  }))
+  await closeReaders(readers, i => count + warmup + Number(last > 0 && i < 4))
   console.log({publishes: count, warmup, deliveries: count * readers.length, maxLag})
 }
 
@@ -94,6 +108,11 @@ await withEvents(async child => {
   server = child
   await sleep(250)
   const baseline = sample('initial')
+  if (!full) {
+    await burst()
+    await sleep(250)
+    assert.deepEqual(sample('after burst'), baseline)
+  }
   const short = full ? 500 : 50
   for (const [count, warmup] of [[short, 0], full ? [90000, 500] : [150, 50], [short, 0], [short, 0]]) {
     await cycle(count, warmup)

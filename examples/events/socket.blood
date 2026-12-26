@@ -24,18 +24,21 @@ priv fn subscribe(mut log: Log, last: str) -> (realtime.Subscription<str>, Optio
     (reader, .Some(Snapshot { id: cursor.id(), data: log.lines.clone() }))
 }
 
-priv fn close_peer(move peer: Peer, state: std.sync.Mutex<Log>) needs { std.sys.Net } {
+priv fn close_peer(move peer: Peer, state: std.sync.Mutex<Log>, mut reactor: http.Reactor)
+    needs { std.sys.Net, std.sys.Poll } {
     let Peer { socket, reader, .. } = move peer
+    reactor.unwatch_signal_fd(socket.borrow_fd())
     socket.close()
     if reader is .Some(sub) {
         std.sync.Mutex.with<Log, ()>(state, |mut log: Log| { log.hub.close(sub) })
     }
 }
 
-priv fn advance(mut peer: Peer, state: std.sync.Mutex<Log>, now: u64)
+priv fn advance(mut peer: Peer, state: std.sync.Mutex<Log>, now: u64) -> bool
     needs { realtime.Access, realtime.Time, std.sys.Net } fails { realtime.Error } {
     if peer.reader.is_none() && now >= peer.join_by { fail .Closed }
-    if peer.socket.receive(now)? is .Some(text) {
+    let command = peer.socket.receive(now)?
+    if command is .Some(text) {
         if peer.reader.is_none() {
             let request = std.json.decode<Resume>(text) ?? fail .InvalidPayload
             let (sub, first) = std.sync.Mutex.with<Log, (realtime.Subscription<str>, Option<Snapshot>)>(state,
@@ -59,21 +62,36 @@ priv fn advance(mut peer: Peer, state: std.sync.Mutex<Log>, now: u64)
         }
     }
     peer.socket.flush(now)?
+    command.is_some()
 }
 
 priv fn drive_peers(mut peers: Vec<Peer>, incoming: std.sync.Channel<http.DetachedConn>,
-    state: std.sync.Mutex<Log>, now: u64) needs { std.sys.Net, realtime.Access, realtime.Time } {
+    state: std.sync.Mutex<Log>, now: u64, mut reactor: http.Reactor) -> bool
+    needs { std.sys.Net, std.sys.Poll, realtime.Access, realtime.Time } {
     let pending = Vec.new_linear<http.DetachedConn>()
     let _ = incoming.drain(mut pending)
     for conn in move pending {
-        if peers.len() >= VIEWERS { conn.close() }
-        else { peers.push(Peer { socket: realtime.ws.Socket.open(move conn, now), join_by: now + 5_000 }) }
+        if peers.len() >= VIEWERS { conn.close(); continue }
+        let socket = realtime.ws.Socket.open(move conn, now)
+        // The reactor's signal watch wakes on readability without consuming input.
+        if (try reactor.watch_signal_fd(socket.borrow_fd())) is .Err(_) {
+            socket.close()
+            continue
+        }
+        peers.push(Peer { socket, join_by: now + 5_000 })
     }
+    // One command per peer per turn keeps fanout within the retained window.
+    // After progress, check for buffered commands before sleeping again.
+    let immediate = false
     let i = peers.len()
     while i > 0 {
         i -= 1
-        if (try advance(mut peers[i], state, now)) is .Err(_) {
-            if peers.try_remove(i) is .Some(peer) { close_peer(move peer, state) }
+        match (try advance(mut peers[i], state, now)) {
+            .Ok(received) => immediate = immediate || received,
+            .Err(_) => {
+                if peers.try_remove(i) is .Some(peer) { close_peer(move peer, state, mut reactor) }
+            },
         }
     }
+    immediate
 }

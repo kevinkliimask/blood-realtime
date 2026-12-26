@@ -57,6 +57,8 @@ See Blood's [testing guide](https://github.com/anomalyco/blood/blob/v0.0.23/docs
 
 Build with `make example`, then run `node scripts/soak.mjs` with Node 22+ and port 8787 free. [CI](.github/workflows/ci.yml) runs this short test on Ubuntu for every push and pull request. The [manual workflow](.github/workflows/soak.yml) also runs `--full` for about 31 minutes.
 
+The short test first sends 32 consecutive WebSocket commands and checks all 64 deliveries across the sender and a second reader. It reports elapsed time for comparison.
+
 Both runs use eight clients and 1 KiB JSON values at 50 publications per second. After each drain, four readers replay an edit and four check a snapshot. Every received ID and payload must match.
 
 On Linux the runner samples server RSS each minute and checks that descriptor and thread counts return to baseline after each cycle. Compare memory across the four drains. RSS includes allocator overhead and cannot establish a leak bound.

@@ -177,6 +177,8 @@ Validate the host, origin and credentials, then authorize each command. Blood 0.
 2. Call `realtime.ws.Socket.open(move conn, now_ms)` with monotonic milliseconds. Bound `socket.receive(now_ms)` calls per tick. `None` means try later. Validate incoming text and use `hub.follow` as [above](#resume-and-restart).
 3. Queue typed JSON with `socket.queue(value)`. Bound batches with `pending_bytes()`. Call `socket.flush(now_ms)` outside the lock even on idle ticks. Success can leave unsent bytes. On failure close the reader and consume the socket with `socket.close()`. Detached peers have no HTTP close callback. [Socket example](examples/events/socket.blood)
 
+The example watches `socket.borrow_fd()` for readability and removes the watch before close. It handles one command per peer per turn and polls again immediately after progress to drain buffered commands. A 50 ms idle timeout keeps writes and heartbeats moving.
+
 Incoming masked text is limited to 16 KiB across fragments. The 64 KiB output queue includes control frames and headers. A JSON value can occupy at most 65,532 bytes. Binary messages and extensions are unsupported.
 
 Pings run every five seconds. After 20 seconds without a matching pong or 10 seconds without write progress, `receive` and `flush` return `Closed`, even with buffered commands.
