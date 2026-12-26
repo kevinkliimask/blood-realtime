@@ -1,8 +1,9 @@
+const dataEvents = ['snapshot', 'update', 'latest'];
 // Source: client/src/realtime.mts. Regenerate with make client-build.
 const max = 18446744073709551615n;
 const format = /^([1-9][0-9]{0,19}):(0|[1-9][0-9]{0,19})$/;
 /**
- * Check one ordered event against the last applied cursor, initially null.
+ * Check one stream event against the last applied cursor, initially null.
  * Skip a null result (duplicate update). Commit the returned cursor only
  * after applying the payload. On failure request a fresh snapshot.
  */
@@ -19,17 +20,17 @@ export function nextCursor(current, event, id) {
             throw new RangeError('Snapshot precedes the applied revision');
         }
     }
-    else if (event === 'update') {
+    else if (event === 'update' || event === 'latest') {
         if (current?.stream !== stream || revision === 0n) {
             throw new RangeError('Update needs a matching snapshot');
         }
         if (revision <= current.revision)
             return null;
-        if (revision !== current.revision + 1n)
+        if (event === 'update' && revision !== current.revision + 1n)
             throw new RangeError('Missing update');
     }
     else {
-        throw new TypeError('Expected snapshot or update');
+        throw new TypeError('Expected snapshot, update or latest');
     }
     return { id, stream, revision };
 }
@@ -67,7 +68,7 @@ function ordered(options, previous = null) {
     }
     const handlers = new Map();
     for (const [name, handler] of Object.entries(signals ?? {})) {
-        if (['snapshot', 'update', 'open', 'error'].includes(name) || typeof handler !== 'function') {
+        if ([...dataEvents, 'open', 'error'].includes(name) || typeof handler !== 'function') {
             throw new TypeError('Invalid signal handler: ' + name);
         }
         handlers.set(name, handler);
@@ -77,7 +78,7 @@ function ordered(options, previous = null) {
         get cursor() { return cursor ?? previous; },
         get last() { return cursor?.id ?? ''; },
         receive(event, id, data) {
-            if (event !== 'snapshot' && event !== 'update') {
+            if (event !== 'snapshot' && event !== 'update' && event !== 'latest') {
                 const handler = handlers.get(event);
                 if (!handler)
                     throw new TypeError('Unknown signal');
@@ -87,7 +88,7 @@ function ordered(options, previous = null) {
             const base = event === 'snapshot' ? cursor ?? previous : cursor;
             const next = nextCursor(base, event, id);
             // An SSE frame with no id inherits the previous ID, even on a new update.
-            if (event === 'update' && cursor)
+            if (event !== 'snapshot' && cursor)
                 synchronous(validateUpdate?.(data, id, cursor));
             if (!next)
                 return false;
@@ -105,7 +106,7 @@ function ordered(options, previous = null) {
 export function eventStream(url, options) {
     let feed = ordered(options);
     const retries = backoff(options.retryMs);
-    const names = ['snapshot', 'update', ...Object.keys(options.signals ?? {})];
+    const names = [...dataEvents, ...Object.keys(options.signals ?? {})];
     let source;
     let timer;
     let closed = false;

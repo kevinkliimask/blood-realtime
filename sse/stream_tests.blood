@@ -187,8 +187,30 @@ test "a signal omits the id field instead of resetting the browser cursor" {
 
 test "signals reject reserved names, field injection and oversized values" {
     let conn = http.ConnId { slot: 2, gen: 1 }
-    for name in ["", "open", "error", "update", "snapshot", "x\nid: 3", "x\ry", std.text.repeat("x", 49)] {
+    for name in ["", "open", "error", "update", "latest", "snapshot", "x\nid: 3", "x\ry", std.text.repeat("x", 49)] {
         assert (try signal(conn, name, 1u64)) is .Err(.InvalidPayload)
     }
     assert (try signal(conn, "active-users", std.text.repeat("a", 65_455))) is .Err(.PayloadTooLarge)
+}
+
+test "coalesced values use latest for both live and resumed readers" {
+    provide { Readers, std.sys.Clock.Fixed, Monotonic } {
+        let hub = realtime.Hub.new(realtime.Limits { capacity: 2, max_payload_bytes: 64 })?
+        let feed = hub.open<str>(10, 7, .Latest)?
+        let conn = http.ConnId { slot: 1, gen: 1 }
+        let (stream, first) = connect(mut hub, feed, 1, conn, "", "start")?
+        let .Some(snapshot) = first else { fail NotFound {} }
+        assert snapshot.frame.event == "snapshot" && snapshot.frame.id == "7:0"
+        let _ = hub.publish(1, feed, "A")?
+        let _ = hub.publish(1, feed, "B")?
+        let .Some(update) = stream.next(mut hub)? else { fail NotFound {} }
+        assert update.frame.event == "latest" && update.frame.id == "7:2"
+        assert std.json.decode<str>(update.frame.data)? == "B"
+        stream.close(mut hub)
+        let (resumed, initial) = connect(mut hub, feed, 1, conn, "7:0", "B")?
+        assert initial.is_none()
+        let .Some(replay) = resumed.next(mut hub)? else { fail NotFound {} }
+        assert replay.frame.event == "latest" && replay.frame.id == "7:2"
+        resumed.close(mut hub)
+    }
 }

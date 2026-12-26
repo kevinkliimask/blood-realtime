@@ -44,7 +44,8 @@ pub fn Stream.next<T: std.Json>(s: Stream<T>, mut hub: realtime.Hub) -> Option<h
     needs { realtime.Access, realtime.Time } fails { realtime.Error } {
     let .Some(event) = hub.poll(s.principal, s.sub)? else { return .None }
     errdefer s.close(mut hub)
-    .Some(delivery(s.conn, "update", event.cursor.id(), event.value)?)
+    let name = match event.delivery { .Ordered => "update", .Latest => "latest" }
+    .Some(delivery(s.conn, name, event.cursor.id(), event.value)?)
 }
 
 /// Release the reader. A repeated close is harmless even after slot reuse.
@@ -58,7 +59,7 @@ pub fn signal<T: std.Json>(conn: http.ConnId, name: str, value: T)
     -> http.SseDelivery fails { realtime.Error } {
     if name.is_empty() || name.len() > 48 { fail .InvalidPayload }
     match name {
-        "snapshot" | "update" | "open" | "error" => fail .InvalidPayload,
+        "snapshot" | "update" | "latest" | "open" | "error" => fail .InvalidPayload,
         _ => (),
     }
     for i in 0u64..name.len() {

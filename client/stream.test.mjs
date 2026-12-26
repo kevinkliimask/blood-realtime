@@ -309,3 +309,26 @@ test('signals see the immutable applied cursor and sends preserve the command', 
   assert.deepEqual(Socket.latest.sent, [{text: 'new'}])
   stream.close()
 })
+
+test('latest can skip revisions but still requires an applied snapshot in the same stream', t => {
+  globalThis.EventSource = Events
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const applied = []
+  const options = {
+    onSnapshot() {},
+    onUpdate(value) { applied.push(value) }
+  }
+  assert.throws(() => eventStream('/events', { ...options, signals: { latest() {} } }), TypeError)
+  const stream = eventStream('/events', options)
+  const source = Events.latest
+  source.emit('snapshot', '7:0', 'start')
+  source.emit('latest', '7:2', 'B')
+  source.emit('latest', '7:2', 'duplicate')
+  source.emit('latest', '7:1', 'stale')
+  assert.deepEqual(applied, ['B'])
+  assert.equal(stream.cursor.id, '7:2')
+  source.emit('latest', '8:3', 'wrong stream')
+  assert.equal(source.readyState, Events.CLOSED)
+  assert.equal(stream.cursor.id, '7:2')
+  stream.close()
+})

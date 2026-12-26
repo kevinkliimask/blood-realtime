@@ -20,9 +20,12 @@ export interface SocketSubscription<Command> extends Subscription {
   send(value: Command): boolean
 }
 
+const dataEvents = ['snapshot', 'update', 'latest'] as const
+type DataEvent = typeof dataEvents[number]
+
 type SignalHandlers<Signals> = {
   [K in keyof Signals]?: (data: Signals[K], cursor: Cursor | null) => void
-} & Partial<Record<'snapshot' | 'update' | 'open' | 'error', never>>
+} & Partial<Record<DataEvent | 'open' | 'error', never>>
 
 interface StreamOptions<Snapshot, Update, Signals> {
   /** Apply synchronously. Throw to keep the last cursor and request a snapshot. */
@@ -54,11 +57,11 @@ const max = 18446744073709551615n
 const format = /^([1-9][0-9]{0,19}):(0|[1-9][0-9]{0,19})$/
 
 /**
- * Check one ordered event against the last applied cursor, initially null.
+ * Check one stream event against the last applied cursor, initially null.
  * Skip a null result (duplicate update). Commit the returned cursor only
  * after applying the payload. On failure request a fresh snapshot.
  */
-export function nextCursor(current: Cursor | null, event: 'snapshot' | 'update', id: string): Cursor | null {
+export function nextCursor(current: Cursor | null, event: DataEvent, id: string): Cursor | null {
   const match = typeof id === 'string' && format.exec(id)
   if (!match) throw new RangeError('Invalid event ID')
   const stream = match[1]
@@ -69,14 +72,14 @@ export function nextCursor(current: Cursor | null, event: 'snapshot' | 'update',
     if (current?.stream === stream && revision < current.revision) {
       throw new RangeError('Snapshot precedes the applied revision')
     }
-  } else if (event === 'update') {
+  } else if (event === 'update' || event === 'latest') {
     if (current?.stream !== stream || revision === 0n) {
       throw new RangeError('Update needs a matching snapshot')
     }
     if (revision <= current.revision) return null
-    if (revision !== current.revision + 1n) throw new RangeError('Missing update')
+    if (event === 'update' && revision !== current.revision + 1n) throw new RangeError('Missing update')
   } else {
-    throw new TypeError('Expected snapshot or update')
+    throw new TypeError('Expected snapshot, update or latest')
   }
   return { id, stream, revision }
 }
@@ -117,7 +120,7 @@ function ordered<S, U, Signals>(options: StreamOptions<S, U, Signals>, previous:
   }
   const handlers = new Map<string, (data: unknown, cursor: Cursor | null) => void>()
   for (const [name, handler] of Object.entries(signals ?? {})) {
-    if (['snapshot', 'update', 'open', 'error'].includes(name) || typeof handler !== 'function') {
+    if ([...dataEvents, 'open', 'error'].includes(name) || typeof handler !== 'function') {
       throw new TypeError('Invalid signal handler: ' + name)
     }
     handlers.set(name, handler)
@@ -127,7 +130,7 @@ function ordered<S, U, Signals>(options: StreamOptions<S, U, Signals>, previous:
     get cursor() { return cursor ?? previous },
     get last() { return cursor?.id ?? '' },
     receive(event: string, id: string, data: unknown) {
-      if (event !== 'snapshot' && event !== 'update') {
+      if (event !== 'snapshot' && event !== 'update' && event !== 'latest') {
         const handler = handlers.get(event)
         if (!handler) throw new TypeError('Unknown signal')
         synchronous(handler(data, cursor))
@@ -136,7 +139,7 @@ function ordered<S, U, Signals>(options: StreamOptions<S, U, Signals>, previous:
       const base = event === 'snapshot' ? cursor ?? previous : cursor
       const next = nextCursor(base, event, id)
       // An SSE frame with no id inherits the previous ID, even on a new update.
-      if (event === 'update' && cursor) synchronous(validateUpdate?.(data as U, id, cursor))
+      if (event !== 'snapshot' && cursor) synchronous(validateUpdate?.(data as U, id, cursor))
       if (!next) return false
       Object.freeze(next)
       if (event === 'snapshot') synchronous(onSnapshot(data as S, next))
@@ -153,7 +156,7 @@ export function eventStream<Snapshot = unknown, Update = unknown, Signals = Reco
 ): Subscription {
   let feed = ordered(options)
   const retries = backoff(options.retryMs)
-  const names = ['snapshot', 'update', ...Object.keys(options.signals ?? {})]
+  const names = [...dataEvents, ...Object.keys(options.signals ?? {})]
   let source: EventSource | null
   let timer: ReturnType<typeof setTimeout> | undefined
   let closed = false

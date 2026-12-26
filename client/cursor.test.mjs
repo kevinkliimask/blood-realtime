@@ -15,6 +15,7 @@ assert.equal(nextCursor(next, 'snapshot', stream + ':' + stream).revision, 18446
 
 // Only a snapshot can start or replace a stream.
 assert.throws(() => nextCursor(null, 'update', '7:1'), RangeError)
+assert.throws(() => nextCursor(null, 'latest', '7:1'), RangeError)
 assert.throws(() => nextCursor(next, 'update', '7:1'), RangeError)
 const fresh = nextCursor(next, 'snapshot', '7:0')
 assert.equal(nextCursor(fresh, 'update', '7:1').id, '7:1')

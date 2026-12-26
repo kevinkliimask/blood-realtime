@@ -56,7 +56,8 @@ The server sends JSON `{event, id, data}` frames. On each open the SDK adds `las
 ## Recovery
 
 - Apply `onSnapshot(data, next)` and `onUpdate(data, next)` synchronously. The cursor starts at `null` and advances only on success. It contains the exact `id`, decimal `stream` string and `bigint` revision.
-- Duplicate updates are ignored. Gaps, invalid IDs, stale snapshots and failed handlers trigger a fresh snapshot. The last applied cursor stays visible. The SDK cannot undo changes made inside a handler.
+- Both `update` and `latest` call `onUpdate`. An `update` requires the next revision. A `latest` event replaces the complete value and may skip revisions in the same stream after a snapshot. Both ignore duplicates and stale revisions. The name `latest` is reserved for these replacements.
+- Gaps in ordered updates, invalid IDs, stale snapshots and failed handlers trigger a fresh snapshot. The last applied cursor stays visible. The SDK cannot undo changes made inside a handler.
 - Signals never advance the cursor. Their second argument is `null` until the current subscription has applied a snapshot.
 - EventSource handles network retries. `onOpen` reports an open connection and `onClose` a terminal failure. A frame missing its ID can inherit the previous one. If payloads include revisions, check them in `validateUpdate(data, id, current)` before duplicate suppression.
 - On WebSocket, `reconnect()` retries from the applied position. An async `beforeReconnect(signal)` can refresh the session. `onRetry(error)` reports recovery, sometimes without an error argument.

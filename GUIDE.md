@@ -161,6 +161,8 @@ These counters describe server decisions. Client receipt requires separate measu
 
 ## SSE
 
+The adapter labels each ordered event `update` and each self-contained replacement `latest`. Both carry a cursor. When framing WebSocket messages, use the same event names based on `event.delivery`. Use a matching SDK for `latest` support.
+
 1. Authenticate the streaming GET and check the origin. Pass the full `http.ConnId`, principal, feed, `Last-Event-ID` (default `""`) and matching snapshot to `realtime.sse.connect` under one owner. Map failures to HTTP errors before returning `realtime.sse.outcome()`.
 2. Send the optional snapshot first. Poll `stream.next(mut hub)` in bounded batches. Write outside the lock with `realtime.sse.send`. Pause while `reactor.stream_queued(stream.conn)` is nonzero.
 3. On eviction, errors or a false send result, discard pending frames and call `reactor.close_stream_sockets`. In `Exchange.on_close` remove that exact connection generation and call `stream.close(mut hub)`.
@@ -185,5 +187,5 @@ The [shared canvas](examples/events/presence_tests.blood) gives each tab an orde
 
 - Keep one [Signal](src/signal.blood) per tab. `Signal.new<Position>(5_000)?` gives a pointer a five-second lifetime. Use monotonic server milliseconds and bound the tab count.
 - Call `update(.Some(position), now_ms)` to renew, `update(.None, now_ms)` to clear and `expire(now_ms)` on idle ticks. When any returns true, publish the complete roster from `current(now_ms)`, even when empty. Pointer expiry leaves edits connected.
-- After an authorized poll, send `realtime.sse.signal(conn, "pointer", value)`. Signals omit the ID to preserve ordered recovery. Names accept 1–48 ASCII letters, digits, hyphens or underscores except `snapshot`, `update`, `open` and `error`.
+- After an authorized poll, send `realtime.sse.signal(conn, "pointer", value)`. Signals omit the ID to preserve ordered recovery. Names accept 1–48 ASCII letters, digits, hyphens or underscores except `snapshot`, `update`, `latest`, `open` and `error`.
 - To detect a silent browser, renew a separate lease by authenticated request. Check the principal, feed and connection generation. On expiry or disconnect, close both subscriptions and the socket, discard the pointer and rebuild membership.

@@ -26,6 +26,7 @@ pub struct Subscription<T> {
 /// One owned application value with its assigned stream position.
 @derive(Copy)
 pub struct Event<T> {
+    pub delivery: Delivery,
     pub cursor: Cursor,
     pub value: T,
 }
@@ -396,12 +397,13 @@ pub fn Hub.poll<T: std.Json>(mut h: Hub, principal: u64, sub: Subscription<T>) -
     let i = topic_index(h, sub.feed)?
     let head = h.topics[i].history.window().head
     if seen.revision == head { return .None }
-    let revision = if h.topics[i].delivery == Delivery.Latest { head } else { seen.revision + 1 }
+    let delivery = h.topics[i].delivery
+    let revision = if delivery == Delivery.Latest { head } else { seen.revision + 1 }
     let payload = payload_at(h.topics[i].history, revision - 1)
     let value = std.json.decode<T>(payload) catch { std.json.Bad { .. } => fail .InvalidPayload }
     let cursor = Cursor { stream: seen.stream, revision }
     let viewers = h.viewers.values_view_mut()
     viewers[v][j].pending -= payload.len()
     viewers[v][j].seen = cursor
-    .Some(Event<T> { cursor, value })
+    .Some(Event<T> { delivery, cursor, value })
 }

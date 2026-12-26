@@ -18,9 +18,11 @@ export interface SocketSubscription<Command> extends Subscription {
     /** False when disconnected or a previous write is still buffered. */
     send(value: Command): boolean;
 }
+declare const dataEvents: readonly ['snapshot', 'update', 'latest'];
+type DataEvent = typeof dataEvents[number];
 type SignalHandlers<Signals> = {
     [K in keyof Signals]?: (data: Signals[K], cursor: Cursor | null) => void;
-} & Partial<Record<'snapshot' | 'update' | 'open' | 'error', never>>;
+} & Partial<Record<DataEvent | 'open' | 'error', never>>;
 interface StreamOptions<Snapshot, Update, Signals> {
     /** Apply synchronously. Throw to keep the last cursor and request a snapshot. */
     onSnapshot: (data: Snapshot, next: Cursor) => void;
@@ -42,11 +44,11 @@ export interface SocketStreamOptions<Snapshot, Update, Signals = Record<string, 
     beforeReconnect?: (signal: AbortSignal) => void | Promise<void>;
 }
 /**
- * Check one ordered event against the last applied cursor, initially null.
+ * Check one stream event against the last applied cursor, initially null.
  * Skip a null result (duplicate update). Commit the returned cursor only
  * after applying the payload. On failure request a fresh snapshot.
  */
-export declare function nextCursor(current: Cursor | null, event: 'snapshot' | 'update', id: string): Cursor | null;
+export declare function nextCursor(current: Cursor | null, event: DataEvent, id: string): Cursor | null;
 /** Subscribe to named JSON events. Native EventSource owns normal retries. */
 export declare function eventStream<Snapshot = unknown, Update = unknown, Signals = Record<string, unknown>>(url: string | URL, options: EventStreamOptions<Snapshot, Update, Signals>): Subscription;
 /** Follow JSON {event, id, data} frames and resume with the last applied ID. */
