@@ -30,21 +30,28 @@ priv layer BenchAccess: Access {
 
 // A fixed-size batch makes the checksum independent of calibration. Include
 // setup, JSON encoding, ring wrap, delivery and cleanup in each measurement.
-priv fn batch(readers: u64, payload: str, topics: u64) -> u64 fails { Error } {
+priv fn batch(readers: u64, payload: str, topics: u64, last: bool = false,
+    idle: u64 = 0, rounds: u64 = 32) -> u64 fails { Error } {
     provide { BenchAccess, BenchTime } {
         let hub = Hub.new(Limits { capacity: 8, max_payload_bytes: 2048 })?
-        let feed = hub.open<str>(1, 1, .Ordered)?
-        for id in 1u64..topics { let _ = hub.open<str>(id + 1, id + 1, .Ordered)? }
+        let first = hub.open<str>(1, 1, .Ordered)?
+        let feed = first
+        for id in 1u64..topics {
+            let other = hub.open<str>(id + 1, id + 1, .Ordered)?
+            if last { feed = other }
+        }
+        for i in 0u64..idle { let _ = hub.join(1000 + i, first)? }
         let tabs: Vec<Subscription<str>> = []
         for id in 0u64..readers { tabs.push(hub.join(id + 1, feed)?) }
         let total = 0u64
-        for _ in 0u64..32u64 {
+        for _ in 0u64..rounds {
             total += hub.publish(1, feed, payload)?.revision
             for i in 0u64..readers {
                 let .Some(event) = hub.poll(i + 1, tabs[i])? else { fail .Closed }
                 total += event.cursor.revision + event.value.len()
             }
         }
+        if hub.subscriptions() != readers + idle { fail .Closed }
         total
     }
 }
@@ -75,6 +82,27 @@ pub fn bench_fanout_256(mut b: std.perf.Bencher) -> u64 {
 pub fn bench_fanout_64_feeds(mut b: std.perf.Bencher) -> u64 {
     let sum = 0u64
     while b.step() { sum = batch(256, "event", 64) ?? 0u64 }
+    sum
+}
+
+/// Same work with the active feed in the last slot.
+pub fn bench_fanout_last(mut b: std.perf.Bencher) -> u64 {
+    let sum = 0u64
+    while b.step() { sum = batch(256, "event", 64, true) ?? 0u64 }
+    sum
+}
+
+/// Four readers on the second feed, with no background subscriptions.
+pub fn bench_sparse_control(mut b: std.perf.Bencher) -> u64 {
+    let sum = 0u64
+    while b.step() { sum = batch(4, "event", 2, true, 0, 2048) ?? 0u64 }
+    sum
+}
+
+/// Add 252 unrelated subscribers under the same hub-wide byte budget.
+pub fn bench_sparse(mut b: std.perf.Bencher) -> u64 {
+    let sum = 0u64
+    while b.step() { sum = batch(4, "event", 2, true, 252, 2048) ?? 0u64 }
     sum
 }
 

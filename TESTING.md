@@ -38,7 +38,10 @@ Run `make bench` for the in-process [benchmarks](src/bench_tests.blood). Each it
 | `publish` | Publish 32 strings of 1,024 bytes with no readers. |
 | `fanout` | Publish 32 short strings and poll 16 readers after each publish. |
 | `fanout_256` | Repeat `fanout` with 256 distinct viewers, the default subscription limit. |
-| `fanout_64_feeds` | Repeat `fanout_256` with 63 additional idle feeds. |
+| `fanout_64_feeds` | Repeat `fanout_256` with the active feed first among 64 feeds. |
+| `fanout_last` | Repeat `fanout_64_feeds` with the active feed last. |
+| `sparse_control` | Publish 2,048 short strings to four readers on the second of two feeds. |
+| `sparse` | Repeat `sparse_control` with 252 idle readers on the first feed sharing the same hub budget. |
 | `updates` | Deliver 32 typed JSON edits in order. For every edit, publish four positions and read only the latest. |
 | `reconnect` | Resume 16 times from the retention floor and consume eight edits each time. |
 

@@ -2,7 +2,7 @@ namespace realtime
 
 priv layer Access.Local: Access {
     fn allows(principal: u64, channel: u64, action: Action) -> bool {
-        principal == 1
+        principal == 1 || principal == 2
     }
 }
 
@@ -63,12 +63,12 @@ test "caught-up tabs share remaining capacity without stealing another feed's by
         let other = hub.open<str>(2, 8, .Ordered)?
         let first = hub.join(1, log)?
         let second = hub.join(1, log)?
-        let reserved = hub.join(1, other)?
+        let reserved = hub.join(2, other)?
         let _ = hub.publish(1, other, "A")?
         let _ = hub.publish(1, log, "B")?
         assert hub.pending_bytes() == 6
         assert (try hub.poll(1, second)) is .Err(.Closed)
-        let .Some(a) = hub.poll(1, reserved)? else { fail NotFound {} }
+        let .Some(a) = hub.poll(2, reserved)? else { fail NotFound {} }
         let .Some(b) = hub.poll(1, first)? else { fail NotFound {} }
         assert a.value == "A" && b.value == "B" && hub.pending_bytes() == 0
     }
@@ -128,5 +128,24 @@ test "poll expires idle feeds without expiring a newer replacement" {
         assert !hub.registered(slow) && hub.registered(reader)
         assert hub.pending_bytes() == 0
         assert hub.stats() == Stats { expired_events: 2, dropped_subscriptions: 2 }
+    }
+}
+
+test "lookup still works after removing an earlier feed and refilling its slot" {
+    provide { Access.Local, std.sys.Clock.Fixed, Monotonic } {
+        let hub = Hub.new(Limits { capacity: 4, max_payload_bytes: 32 })?
+        let first = hub.open<str>(1, 1, .Ordered)?
+        let second = hub.open<str>(2, 2, .Ordered)?
+        let tab = hub.join(1, second)?
+        hub.retire(first)
+        assert hub.poll(1, tab)?.is_none()
+        let replacement = hub.open<str>(1, 3, .Ordered)?
+        let newer = hub.join(1, replacement)?
+        let _ = hub.publish(1, second, "second")?
+        let _ = hub.publish(1, replacement, "replacement")?
+        assert (try hub.publish(1, first, "stale")) is .Err(.Closed)
+        let .Some(a) = hub.poll(1, tab)? else { fail NotFound {} }
+        let .Some(b) = hub.poll(1, newer)? else { fail NotFound {} }
+        assert a.value == "second" && b.value == "replacement"
     }
 }

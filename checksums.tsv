@@ -8,5 +8,9 @@ realtime.bench_fanout_256	176656
 realtime.bench_reconnect	1600
 # The same 256 readers with 63 unrelated feeds.
 realtime.bench_fanout_64_feeds	176656
+realtime.bench_fanout_last	176656
+# The sum of 1..2048 five times plus four 5-byte payloads per round.
+realtime.bench_sparse_control	10531840
+realtime.bench_sparse	10531840
 # Each round n contributes 16*n + 20 from the decoded fields and revisions.
 realtime.bench_updates	9088

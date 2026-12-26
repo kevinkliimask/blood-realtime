@@ -11,6 +11,7 @@ pub enum Delivery {
 /// A typed reference to one generation, created by the application.
 @derive(Copy)
 pub struct Feed<T> {
+    priv slot: u64,
     priv channel: u64,
     priv stream: u64,
 }
@@ -100,10 +101,13 @@ pub fn Hub.open<T: std.Json>(mut h: Hub, channel: u64, stream: u64, delivery: De
     let history = History.new(stream, capacity, h.limits.max_payload_bytes)?
     h.topics.push(Topic { channel, history, delivery })
     h.last_stream = stream
-    Feed<T> { channel, stream }
+    Feed<T> { channel, stream, slot: h.topics.len() - 1 }
 }
 
 priv fn topic_index<T>(h: Hub, feed: Feed<T>) -> u64 fails { Error } {
+    // Retirement shifts slots. Validate both the channel and generation before reuse.
+    if feed.slot < h.topics.len() && h.topics[feed.slot].channel == feed.channel
+        && h.topics[feed.slot].history.window().stream == feed.stream { return feed.slot }
     for i in 0u64..h.topics.len() {
         let topic = h.topics[i]
         if topic.channel == feed.channel && topic.history.window().stream == feed.stream { return i }
@@ -344,13 +348,17 @@ priv fn enqueue(mut h: Hub, previous: Cursor, bytes: u64, delivery: Delivery) {
     for ready in [true, false] {
         if !ready && !lagging { break }
         for tabs in mut viewers {
+            let interested = false
             let room = per_viewer
             for tab in tabs {
                 // Other feeds and tabs admitted in the first pass already have a reservation.
                 if tab.seen.stream != previous.stream || (!ready && tab.seen == previous) {
                     room -= tab.pending
+                } else {
+                    interested = true
                 }
             }
+            if !interested { continue }
             let available = std.num.min(room, remaining)
             // Compact in join order as we charge each accepted tab once.
             let kept = 0u64
