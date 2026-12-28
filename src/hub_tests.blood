@@ -32,16 +32,22 @@ test "an unread eviction detaches only the lagging tab" {
     provide { Access.Local, std.sys.Clock.Fixed, Monotonic } {
         let hub = Hub.new(Limits { capacity: 2, max_payload_bytes: 8 })?
         let feed = hub.open<str>(1, 7, .Ordered)?
+        let other = hub.open<str>(2, 8, .Ordered)?
         let slow = hub.join(1, feed)?
+        let reserved = hub.join(1, other)?
+        let _ = hub.publish(1, other, "X")?
         let _ = hub.publish(1, feed, "before")?
         let fast = hub.join(1, feed)?
         assert hub.poll(1, fast)?.is_none()
         assert (try hub.publish(1, feed, "too big")) is .Err(.PayloadTooLarge)
         let _ = hub.publish(1, feed, "A")?
         let _ = hub.publish(1, feed, "B")?
-        assert hub.subscriptions() == 1
+        // The slow tab lost its suffix. The other feed still owns its three bytes.
+        assert hub.subscriptions() == 2 && hub.pending_bytes() == 9
         assert hub.stats() == Stats { dropped_subscriptions: 1 }
         assert (try hub.poll(1, slow)) is .Err(.Closed)
+        let .Some(held) = hub.poll(1, reserved)? else { fail NotFound {} }
+        assert held.value == "X"
         for value in ["A", "B"] {
             let .Some(event) = hub.poll(1, fast)? else { fail NotFound {} }
             assert event.value == value

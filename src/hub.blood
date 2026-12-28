@@ -309,23 +309,21 @@ pub fn Hub.publish<T: std.Json>(mut h: Hub, principal: u64, feed: Feed<T>, value
     let now = Time.now_ns()
     expire_at(mut h, now)
     let delivery = h.topics[i].delivery
-    let before = h.topics[i].history.window()
     let bytes = payload.len()
     validate_append(h.topics[i].history, bytes)?
     let cursor = append(mut h.topics[i].history, move payload, now)
     h.oldest_ns = std.num.min(h.oldest_ns, now)
-    let after = h.topics[i].history.window()
-    if delivery == Delivery.Ordered && after.floor != before.floor {
-        detach_behind(mut h, after)
-    }
-    let previous = Cursor { stream: feed.stream, revision: before.head }
-    enqueue(mut h, previous, bytes, delivery)
+    let window = h.topics[i].history.window()
+    enqueue(mut h, window, bytes, delivery)
     cursor
 }
 
 // Keep other feeds' reservations. Rebuild this feed's budget in two passes
 // so a stalled tab cannot crowd out a caught-up tab on the final publish.
-priv fn enqueue(mut h: Hub, previous: Cursor, bytes: u64, delivery: Delivery) {
+priv fn enqueue(mut h: Hub, window: Window, bytes: u64, delivery: Delivery) {
+    let previous = Cursor { stream: window.stream, revision: window.head - 1 }
+    // Latest replaces unread values. Only an ordered reader can lose its suffix on wrap.
+    let floor = if delivery == Delivery.Ordered { window.floor } else { 0u64 }
     let remaining = h.limits.max_pending_bytes
     let per_viewer = h.limits.max_viewer_bytes
     let lagging = false
@@ -365,7 +363,7 @@ priv fn enqueue(mut h: Hub, previous: Cursor, bytes: u64, delivery: Delivery) {
             for i in 0u64..tabs.len() {
                 let tab = tabs[i]
                 if tab.seen.stream == previous.stream && (tab.seen == previous) == ready {
-                    if tab.pending > available || bytes > available - tab.pending {
+                    if tab.seen.revision < floor || tab.pending > available || bytes > available - tab.pending {
                         dropped += 1
                         continue
                     }
