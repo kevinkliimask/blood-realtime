@@ -4,7 +4,7 @@ This is an embeddable Blood library for resuming ordered event streams. Read [RE
 
 ## Get oriented
 
-- Run `make setup` once. Read `.agents/skills/blood/SKILL.md` before editing Blood. The verified release includes offline examples, references, `std.sig` and `pkg.sig` beside it. Use [the versioned skill](https://github.com/anomalyco/blood/blob/v0.0.23/skills/blood/SKILL.md) if inspecting before setup.
+- Run `make setup` once. Read `.agents/skills/blood/SKILL.md` before editing Blood. The verified release includes offline examples, references, `std.sig` and `pkg.sig` beside it. Use [the versioned skill](https://github.com/anomalyco/blood/blob/v0.0.25/skills/blood/SKILL.md) if inspecting before setup.
 - Use `.tools/blood guide list`, `.tools/blood guide testing`, `.tools/blood guide effects`, `.tools/blood map src/ --sig` and `.tools/blood show --docs realtime.Window.recover`. Check actual signatures before inventing helpers.
 - [workspace.blood](workspace.blood) owns the toolchain pin, members and grants. [src/package.blood](src/package.blood) exports the capability-free core. Keep HTTP in [sse/](sse/) and use [examples/](examples/) for separate consumers. Keep clocks, randomness and storage outside the pure decision logic.
 

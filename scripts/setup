@@ -3,15 +3,15 @@
 set -eu
 version=$(awk -F '"' '/^    toolchain: / {print $2}' workspace.blood)
 case "$version/$(uname -sm)" in
-    "0.0.23/Darwin arm64")
+    "0.0.25/Darwin arm64")
         platform=macos-arm64
-        digest=f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355 ;;
-    "0.0.23/Linux x86_64")
+        digest=d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566 ;;
+    "0.0.25/Linux x86_64")
         platform=linux-x86_64
-        digest=22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a ;;
-    "0.0.23/Linux aarch64")
+        digest=0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84 ;;
+    "0.0.25/Linux aarch64")
         platform=linux-arm64
-        digest=d91624e00ac7560d213b17b6e0e44bd147710971a15a4fbd6985bf6efb506d7e ;;
+        digest=68a0dd09f4386ee8a39c4120857e015fc94afa1830ca98341bb7a0fb294b2249 ;;
     *) echo "No verified Blood $version archive configured for $(uname -sm)" >&2; exit 1 ;;
 esac
 if [ ! -e .tools ]; then
@@ -35,7 +35,6 @@ if [ ! -e .agents/skills/blood ]; then
     ln -s ../../.tools/share/skill .agents/skills/blood
 fi
 .tools/blood --version
-# Blood 0.0.23 skips downloads under --frozen. Fill an empty cache from
-# package.lock before verifying the graph without network access.
+# Populate an empty cache before verifying the locked graph offline.
 .tools/blood pkg fetch
 .tools/blood pkg fetch --frozen

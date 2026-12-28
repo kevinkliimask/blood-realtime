@@ -19,9 +19,9 @@ For the [browser SDK](client/), edit `client/src/realtime.mts`. Run `make client
 
 ## Code style
 
-Use the [Blood style guide](https://github.com/anomalyco/blood/blob/v0.0.23/docs/guide/style.md) and [naming guide](https://github.com/anomalyco/blood/blob/v0.0.23/docs/guide/naming.md). Use explicit visibility. Put attributes on their own lines and keep related tests beside the code. Give each public declaration a short contract, including who owns state and what can fail.
+Use the [Blood style guide](https://github.com/anomalyco/blood/blob/v0.0.25/docs/guide/style.md) and [naming guide](https://github.com/anomalyco/blood/blob/v0.0.25/docs/guide/naming.md). Use explicit visibility. Put attributes on their own lines and keep related tests beside the code. Give each public declaration a short contract, including who owns state and what can fail.
 
-EditorConfig sets LF, final newlines and four spaces in Blood. `make style` checks those conventions on tracked and new source files. Blood 0.0.23 has no standalone format command. For supported lint fixes, preview `.tools/blood lint --fix --dry-run` and inspect the resulting diff if you apply fixes.
+EditorConfig sets LF, final newlines and four spaces in Blood. `make style` checks those conventions on tracked and new source files. Blood 0.0.25 has no standalone format command. For supported lint fixes, preview `.tools/blood lint --fix --dry-run` and inspect the resulting diff if you apply fixes.
 
 ## Send a change
 
