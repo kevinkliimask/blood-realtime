@@ -54,7 +54,7 @@ Run comparable builds on the same idle machine. Alternate baseline and candidate
 
 Profile allocations and retained memory before optimizing a hot path. Put stable allocation budgets on a small test wrapper. Avoid wall-clock assertions in unit tests. For end-to-end runs, count offered, accepted and actually received events separately. Report losses, duplicates, wrong recipients and generator lag before interpreting latency.
 
-See Blood's [testing guide](https://github.com/anomalyco/blood/blob/v0.0.25/docs/guide/testing.md) and [performance guide](https://github.com/anomalyco/blood/blob/v0.0.25/docs/guide/perf.md).
+See Blood's [testing guide](https://github.com/anomalyco/blood/blob/v0.0.28/docs/guide/testing.md) and [performance guide](https://github.com/anomalyco/blood/blob/v0.0.28/docs/guide/perf.md).
 
 ## WebSocket soak
 

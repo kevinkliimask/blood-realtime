@@ -2,7 +2,7 @@
 
 ## Install the packages
 
-From a Blood 0.0.25 package, add the core with its declared package name.
+From a Blood 0.0.28 package, add the core with its declared package name.
 
 ```sh
 blood pkg add github:kevinkliimask/blood-realtime@v0.2.1 --path src --name realtime
@@ -20,9 +20,9 @@ Use these grants in `workspace.blood` or in a standalone `package.blood`.
 
 ```blood
 grants: [
-    Grant { via: ["http", "schedule"], caps: [.Clock] }
-    Grant { via: ["http", "tls"], caps: [.Fs] }
-    Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+    Grant { via: ["http", "tls"], source: .Blood, caps: [.Fs] }
+    Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
 ]
 ```
 
@@ -171,7 +171,7 @@ Allow up to 65,456 bytes per JSON value in the 64 KiB queue. Idle streams send a
 
 ## WebSockets
 
-Validate the host, origin and credentials, then authorize each command. Blood 0.0.25 rejects upgrades in its TLS exchange loop. Terminate TLS in front of the cleartext reactor for remote clients.
+Validate the host, origin and credentials, then authorize each command. Blood 0.0.28 rejects upgrades in its TLS exchange loop. Terminate TLS in front of the cleartext reactor for remote clients.
 
 1. Return `realtime.ws.upgrade(req)` on a streaming GET. Pass an optional principal ID as the second argument and read `flight.raw()` in `Exchange.on_upgrade`. Hand off the detached connection through a bounded channel or return it to the dispatcher on failure. [Exchange example](examples/events/main.blood)
 2. Call `realtime.ws.Socket.open(move conn, now_ms)` with monotonic milliseconds. Bound `socket.receive(now_ms)` calls per tick. `None` means try later. Validate incoming text and use `hub.follow` as [above](#resume-and-restart).

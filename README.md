@@ -7,7 +7,7 @@ Resume ordered event streams in [Blood](https://blood-lang.org/) over SSE or Web
 
 ## Get started
 
-Run a complete disconnect and replay on your machine. You need Node 22+, Make, Git, curl, tar, shasum and Clang 16+ on [a supported platform](https://github.com/anomalyco/blood/tree/v0.0.25#readme).
+Run a complete disconnect and replay on your machine. You need Node 22+, Make, Git, curl, tar, shasum and Clang 16+ on [a supported platform](https://github.com/anomalyco/blood/tree/v0.0.28#readme).
 
 ```sh
 git clone --branch v0.2.1 --depth 1 https://github.com/kevinkliimask/blood-realtime.git
@@ -18,7 +18,7 @@ make demo
 
 The [demo](examples/events/demo.mjs) starts a temporary server on `127.0.0.1:8787`. It receives `Build started`, disconnects and misses `Build finished`. On reconnect, the server replays just that second line. The demo then stops the server.
 
-Already using Blood 0.0.25? Add the dependency-free [core](src/package.blood) in your project.
+Already using Blood 0.0.28? Add the dependency-free [core](src/package.blood) in your project.
 
 ```sh
 blood pkg add github:kevinkliimask/blood-realtime@v0.2.1 --path src --name realtime
