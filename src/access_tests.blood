@@ -239,5 +239,10 @@ test "pending-byte accounting charges both tabs and releases a detached tab" {
         let .Some(event) = hub.poll(1, active)? else { fail NotFound {} }
         assert event.value == "BB"
         assert hub.pending_bytes() == 0
+
+        // The remaining tab must still obey the viewer limit on its own.
+        let _ = hub.publish(9, log, "12345")?
+        assert !hub.registered(active) && hub.pending_bytes() == 0
+        assert hub.stats().dropped_subscriptions == 2
     }
 }

@@ -321,20 +321,25 @@ pub fn Hub.publish<T: std.Json>(mut h: Hub, principal: u64, feed: Feed<T>, value
 // Keep other feeds' reservations. Rebuild this feed's budget in two passes
 // so a stalled tab cannot crowd out a caught-up tab on the final publish.
 priv fn enqueue(mut h: Hub, window: Window, bytes: u64, delivery: Delivery) {
-    let previous = Cursor { stream: window.stream, revision: window.head - 1 }
+    let previous_head = window.head - 1
     // Latest replaces unread values. Only an ordered reader can lose its suffix on wrap.
     let floor = if delivery == Delivery.Ordered { window.floor } else { 0u64 }
     let remaining = h.limits.max_pending_bytes
     let per_viewer = h.limits.max_viewer_bytes
-    let lagging = false
+    let has_ready = false
+    let has_lagging = false
     let viewers = h.viewers.values_view_mut()
     for tabs in mut viewers {
         for tab in mut tabs {
-            if tab.seen.stream != previous.stream {
+            if tab.seen.stream != window.stream {
                 remaining -= tab.pending
                 continue
             }
-            if tab.seen != previous { lagging = true }
+            if tab.seen.revision == previous_head {
+                has_ready = true
+            } else {
+                has_lagging = true
+            }
             if delivery == Delivery.Latest {
                 // Supersede the old value without advancing the reader's cursor.
                 tab.pending = 0
@@ -344,13 +349,27 @@ priv fn enqueue(mut h: Hub, window: Window, bytes: u64, delivery: Delivery) {
     }
     let dropped = 0u64
     for ready in [true, false] {
-        if !ready && !lagging { break }
+        if (ready && !has_ready) || (!ready && !has_lagging) { continue }
         for tabs in mut viewers {
+            // A lone caught-up tab has no backlog or competing viewer reservations.
+            if ready && tabs.len() == 1 {
+                if tabs[0].seen.stream != window.stream || tabs[0].seen.revision != previous_head {
+                    continue
+                }
+                if bytes > per_viewer || bytes > remaining {
+                    tabs.clear()
+                    dropped += 1
+                } else {
+                    tabs[0].pending = bytes
+                    remaining -= bytes
+                }
+                continue
+            }
             let interested = false
             let room = per_viewer
             for tab in tabs {
                 // Other feeds and tabs admitted in the first pass already have a reservation.
-                if tab.seen.stream != previous.stream || (!ready && tab.seen == previous) {
+                if tab.seen.stream != window.stream || (!ready && tab.seen.revision == previous_head) {
                     room -= tab.pending
                 } else {
                     interested = true
@@ -362,7 +381,7 @@ priv fn enqueue(mut h: Hub, window: Window, bytes: u64, delivery: Delivery) {
             let kept = 0u64
             for i in 0u64..tabs.len() {
                 let tab = tabs[i]
-                if tab.seen.stream == previous.stream && (tab.seen == previous) == ready {
+                if tab.seen.stream == window.stream && (tab.seen.revision == previous_head) == ready {
                     if tab.seen.revision < floor || tab.pending > available || bytes > available - tab.pending {
                         dropped += 1
                         continue
